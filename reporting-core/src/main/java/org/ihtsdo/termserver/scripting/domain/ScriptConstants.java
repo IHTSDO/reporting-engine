@@ -31,6 +31,7 @@ public interface ScriptConstants extends RF2Constants {
 	String GFOLDER_RELEASE_QA = "15WXT1kov-SLVi4cvm2TbYJp_vBMr4HZJ"; //Release QA Reports
 	String GFOLDER_RELEASE_STATS = "1od_0-SCbfRz0MY-AYj_C0nEWcsKrg0XA"; //Release Stats
 	String GFOLDER_TECHNICAL_SPECIALIST = "13XiH3KVll3v0vipVxKwWjjf-wmjzgdDe"; //Technical Specialist
+	String GFOLDER_THIRD_PARTY = "180fsbsBSYrOUqkVaGGRniQCEKzwtAZqG"; //Third Party
 
 	Concept IS_A =  new Concept ("116680003");  // | Is a (attribute) |
 	Concept NULL_CONCEPT = new Concept ("-1");
