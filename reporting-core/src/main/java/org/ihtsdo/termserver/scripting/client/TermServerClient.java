@@ -545,12 +545,32 @@ public class TermServerClient {
 
 	public void importArchive(String branchPath, ImportType importType, File archive)
 			throws TermServerScriptException {
+		Map<String, Object> importRequest = createImportRequest(branchPath, importType);
+		LOGGER.info("Creating import job with {}", importRequest);
+		String importJobLocation = initiateImport(serverUrl + "/imports", importRequest);
+		importArchive(importJobLocation, archive);
+	}
+
+	/**
+	 * Imports a delta whose rows keep the effectiveTime they carry, rather than being skipped where the
+	 * branch already holds that effectiveTime or a later one.  A patchReleaseVersion of -1 allows any
+	 * effectiveTime to be replaced; otherwise only rows with that effectiveTime may replace existing state.
+	 * Snowstorm's release patch import does not support deletions.
+	 */
+	public void importReleasePatch(String branchPath, File archive, int patchReleaseVersion)
+			throws TermServerScriptException {
+		Map<String, Object> importRequest = createImportRequest(branchPath, ImportType.DELTA);
+		importRequest.put("patchReleaseVersion", patchReleaseVersion);
+		LOGGER.info("Creating release patch import job with {}", importRequest);
+		String importJobLocation = initiateImport(serverUrl + "/imports/release-patch", importRequest);
+		importArchive(importJobLocation, archive);
+	}
+
+	private Map<String, Object> createImportRequest(String branchPath, ImportType importType) {
 		Map<String, Object> importRequest = new HashMap<>();
 		importRequest.put("type", importType);
 		importRequest.put("branchPath", branchPath);
-		LOGGER.info("Creating import job with {}", importRequest);
-		String importJobLocation = initiateImport(importRequest);
-		importArchive(importJobLocation, archive);
+		return importRequest;
 	}
 
 	private void importArchive(String importJobLocation, File archive) throws TermServerScriptException {
@@ -594,10 +614,10 @@ public class TermServerClient {
 		}
 	}
 
-	private String initiateImport(Map<String, Object> importRequest) throws TermServerScriptException {
+	private String initiateImport(String url, Map<String, Object> importRequest) throws TermServerScriptException {
 		try {
 			HttpEntity<?> entity = new HttpEntity<>(importRequest, headers ); // for request
-			HttpEntity<String> response = restTemplate.exchange(serverUrl + "/imports", HttpMethod.POST, entity, String.class);
+			HttpEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
 			return response.getHeaders().get("Location").get(0);
 		} catch (Exception e) {
 			throw new TermServerScriptException("Failed to initiate import", e);
