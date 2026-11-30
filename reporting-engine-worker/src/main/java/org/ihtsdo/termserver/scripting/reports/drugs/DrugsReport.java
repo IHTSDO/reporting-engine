@@ -110,7 +110,7 @@ public abstract class DrugsReport extends TermServerReport implements ReportClas
 
 		if (jobRun.getParamBoolean(RECENT_CHANGES_ONLY)) {
 			isRecentlyTouchedConceptsOnly = true;
-			recentlyTouchedConcepts = SnomedUtils.getRecentlyTouchedConcepts(gl.getAllConcepts());
+			recentlyTouchedConcepts = SnomedUtils.getRecentlyTouchedConcepts(gl.getAllConcepts(), true);
 			LOGGER.info("Identified {} concepts as having been recently touched", recentlyTouchedConcepts.size());
 		} else {
 			LOGGER.info("Recent Changes Only : NOT SELECTED");

@@ -2218,16 +2218,16 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 		return semanticTagHierarchyMap.get(hierarchy);
 	}
 
-	public static Set<Concept> getRecentlyTouchedConcepts(Collection<Concept> concepts) {
+	public static Set<Concept> getRecentlyTouchedConcepts(Collection<Concept> concepts, boolean includingInferred) {
 		return concepts.stream()
-				.filter(SnomedUtils::hasNewChanges)
+				.filter(c -> hasNewChanges(c, includingInferred))
 				.collect(Collectors.toSet());
 	}
 
 	/**
 	 * @return TRUE if the concept or any descriptions, relationships have a null effective Time
 	 */
-	public static boolean hasNewChanges(Concept c) {
+	public static boolean hasNewChanges(Concept c, boolean includingInferred) {
 		if (StringUtils.isEmpty(c.getEffectiveTime())) {
 			return true;
 		}
@@ -2238,7 +2238,8 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 		}
 		//We won't check inferred modelling since that can change without an author
 		//touching the concept
-		for (Relationship r : c.getRelationships(CharacteristicType.STATED_RELATIONSHIP, ActiveState.BOTH)) {
+		CharacteristicType characteristicType = includingInferred ? CharacteristicType.ALL : CharacteristicType.STATED_RELATIONSHIP;
+		for (Relationship r : c.getRelationships(characteristicType, ActiveState.BOTH)) {
 			if (StringUtils.isEmpty(r.getEffectiveTime())) {
 				return true;
 			}

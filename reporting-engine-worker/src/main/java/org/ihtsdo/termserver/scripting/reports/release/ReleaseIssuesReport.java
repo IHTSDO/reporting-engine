@@ -623,7 +623,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 		for (Concept c : allConceptsSorted) {
 			//Only look at concepts that have been in some way edited in this release cycle
 			//Unless we're interested in legacy issues
-			if (c.isActiveSafely() && (includeLegacyIssues || SnomedUtils.hasNewChanges(c))) {
+			if (c.isActiveSafely() && (includeLegacyIssues || recentlyTouched.contains(c))) {
 				for (Description d : c.getDescriptions(Acceptability.BOTH, DescriptionType.SYNONYM, ActiveState.ACTIVE)) {
 					if (inScope(d) && looksLikeTextDefinition(d.getTerm())) {
 						reportAndIncrementCategoryCount(ISSUES, c, isLegacySimple(d), issueStr, getLegacyIndicator(d), isActive(c, d), d);
@@ -1088,7 +1088,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 
 	private void populateRecentlyTouched() {
 		if (recentlyTouched == null) {
-			recentlyTouched = SnomedUtils.getRecentlyTouchedConcepts(allConceptsSorted);
+			recentlyTouched = SnomedUtils.getRecentlyTouchedConcepts(allConceptsSorted, false);
 		}
 	}
 
@@ -1707,9 +1707,9 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 
 	private void validateInterpretsHasInterpretation() throws TermServerScriptException {
 		for (Concept c : allActiveConceptsSorted) {
-			if (c.isActiveSafely() && inScope(c) && (includeLegacyIssues || SnomedUtils.hasNewChanges(c))) {
+			if (c.isActiveSafely() && inScope(c) && (includeLegacyIssues || recentlyTouched.contains(c))) {
 				for (RelationshipGroup g : c.getRelationshipGroups(CharacteristicType.INFERRED_RELATIONSHIP)) {
-					boolean conceptReported = validateRelationshipGroupForInterpretsHasInterpreation(c, g);
+					boolean conceptReported = validateRelationshipGroupForInterpretsHasInterpretation(c, g);
 					if (conceptReported) {
 						break;  //Move on to the next concept, only report the first infraction per concept
 					}
@@ -1718,7 +1718,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 		}
 	}
 
-	private boolean validateRelationshipGroupForInterpretsHasInterpreation(Concept c, RelationshipGroup g) throws TermServerScriptException {
+	private boolean validateRelationshipGroupForInterpretsHasInterpretation(Concept c, RelationshipGroup g) throws TermServerScriptException {
 		String issueStr = "Interprets/HasInterpretation cannot be grouped with other attributes";
 		String issueStr2 = "Interprets/HasInterpretation can only exist once in a group";
 		initialiseSummary(issueStr);
