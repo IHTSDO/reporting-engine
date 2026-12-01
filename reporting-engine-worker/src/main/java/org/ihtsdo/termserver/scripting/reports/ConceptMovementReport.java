@@ -6,6 +6,7 @@ import org.ihtsdo.otf.rest.client.terminologyserver.pojo.Component;
 import org.ihtsdo.termserver.scripting.GraphLoader;
 import org.ihtsdo.termserver.scripting.ReportClass;
 import org.ihtsdo.termserver.scripting.TermServerScript;
+import org.ihtsdo.termserver.scripting.domain.AssociationEntry;
 import org.ihtsdo.termserver.scripting.domain.Concept;
 import org.ihtsdo.termserver.scripting.util.HighUsageHelper;
 import org.ihtsdo.termserver.scripting.util.SnomedUtils;
@@ -128,8 +129,11 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		tabNames.add("Summary");
 		columnHeadings.add("Category, Item, Value, High Usage, , ");
 
-		tabNames.add("New and Inactivated");
-		columnHeadings.add("SCTID, FSN, SemTag, Action");
+		tabNames.add("New");
+		columnHeadings.add("SCTID, FSN, SemTag, High Usage");
+
+		tabNames.add("Inactivated");
+		columnHeadings.add("SCTID, FSN, SemTag, High Usage, Reason, Assoc Type, Assoc Value");
 
 		//Then we have a tab for each category
 		for (EclCategory category : organizationConfig.categories) {
@@ -159,8 +163,8 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 
 	@Override
 	public void runJob() throws TermServerScriptException {
-		int reportOutputTab = SECONDARY_REPORT;
-		listNewAndInactivatedConcepts(reportOutputTab);
+		listNewAndInactivatedConcepts(SECONDARY_REPORT, TERTIARY_REPORT);
+		int reportOutputTab = TERTIARY_REPORT;
 
 		for (EclCategory category : organizationConfig.categories) {
 			reportOutputTab++;
@@ -186,7 +190,7 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		reportSummaryCounts(PRIMARY_REPORT);
 	}
 
-	private void listNewAndInactivatedConcepts(int tabIdx) throws TermServerScriptException {
+	private void listNewAndInactivatedConcepts(int newTabIdx, int inactivatedTabIdx) throws TermServerScriptException {
 		LOGGER.debug("Sorting all concepts");
 		List<Concept> allConceptsSorted = gl.getAllConcepts().stream()
 				.sorted(SnomedUtils::compareSemTagFSN)
@@ -195,13 +199,31 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 
 		for (Concept c : getConceptsNewlyCreated(allConceptsSorted)) {
 			incrementSummaryCount(AUTHORING_CYCLE, "New concepts");
-			report(tabIdx, c, "Created");
+			report(newTabIdx, c, highUsageFlag(c));
 		}
 
 		for (Concept c : getConceptsNewlyInactivated(allConceptsSorted)) {
 			incrementSummaryCount(AUTHORING_CYCLE, "Inactivated concepts");
-			report(tabIdx, c, "Inactivated");
+			reportInactivation(inactivatedTabIdx, c);
 		}
+	}
+
+	private void reportInactivation(int tabIdx, Concept c) throws TermServerScriptException {
+		//One row per historical association, as in the Inactivated Concepts report
+		InactivationIndicator reason = c.getInactivationIndicator();
+		String highUsage = highUsageFlag(c);
+		boolean reported = false;
+		for (AssociationEntry a : c.getAssociationEntries(ActiveState.ACTIVE, true)) {
+			report(tabIdx, c, highUsage, reason, SnomedUtils.getAssociationType(a), gl.getConcept(a.getTargetComponentId()));
+			reported = true;
+		}
+		if (!reported) {
+			report(tabIdx, c, highUsage, reason, "N/A");
+		}
+	}
+
+	private String highUsageFlag(Concept c) {
+		return highUsageHelper.isHighUsage(c) ? "Y" : "N";
 	}
 
 	private List<Concept> getConceptsNewlyCreated(List<Concept> allConceptsSorted) {
