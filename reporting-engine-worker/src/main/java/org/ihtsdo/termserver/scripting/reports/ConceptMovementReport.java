@@ -15,12 +15,17 @@ import org.snomed.otf.scheduler.domain.*;
 import org.snomed.otf.scheduler.domain.Job.ProductionStatus;
 import org.snomed.otf.script.dao.ReportSheetManager;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import java.io.File;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /*
@@ -29,18 +34,21 @@ import java.util.stream.Stream;
  * the previous release to determine any movement of concepts, such as 
  * when modelling has changed in a particular subhierarchy.
  */
-public class ConceptImpactReport extends TermServerReport implements ReportClass {
+public class ConceptMovementReport extends TermServerReport implements ReportClass {
 
-	private static final Logger LOGGER = LoggerFactory.getLogger(ConceptImpactReport.class);
+	private static final Logger LOGGER = LoggerFactory.getLogger(ConceptMovementReport.class);
 
 	enum DetailLevel { NONE, HIGH_USAGE_MOVED_OUT_ONLY, MOVED_OUT_ONLY, ALL_HIGH_USAGE, ALL }
 
 	private static final String ORGANIZATION_STR = "Organization";
-	private static final String EMAIL_LIST = "Email distribution list";
-	private static final String GIT_HUB_PROJECT = "content-impact-testing";
+	private static final String GIT_HUB_PROJECT = "content-movement-testing";
+	private static final String GIT_HUB_URL = "https://github.com/IHTSDO/" + GIT_HUB_PROJECT + ".git";
+	//Cloned one level up from the working directory, so it sits beside the worker rather than inside it
+	private static final Path LOCAL_REPO = Paths.get("..", GIT_HUB_PROJECT);
+	private static final String JSON_EXTENSION = ".json";
+	private static final long GIT_TIMEOUT_MINUTES = 5;
 	private static final String DUE_TO = " due to: ";
 
-	//List<String> emailList
 	private String currentReleaseBranch;
 	private String previousReleaseBranch;
 
@@ -48,12 +56,11 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 	private OrganizationConfig organizationConfig;
 	private List<String> importErrors = new ArrayList<>();
 
+	//One high usage list serves every organization: popular concepts are popular everywhere, and it only modifies the score
 	private HighUsageHelper highUsageHelper;
-	private boolean reportHighUsage = false;
 	
 	public static void main(String[] args) throws TermServerScriptException {
-		Map<String, String> params = Map.of(ORGANIZATION_STR, "uk-nhs");
-		TermServerScript.run(ConceptImpactReport.class, args, params);
+		TermServerScript.run(ConceptMovementReport.class, args, null);
 	}
 
 	@Override
@@ -64,18 +71,19 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 		headers="Category, Name, Description, Production Status, Tags";
 		additionalReportColumns="";
 		
-		organization = run.getParamValue(ORGANIZATION_STR);
-		//emailList = Arrays.asList(run.getParamValue(EMAIL_LIST).split(","))
-	
 		//No point in forming a snapshot in memory if we can't recover the config from GitHub
-		//So let's do that up front
-		//Load the queries from the GitHub project
-		//doGitHubPull()
-		try {
-			LOGGER.info("Current directory: {}", new File(".").getCanonicalPath());
-		} catch (IOException e) {
-			throw new TermServerScriptException(e);
+		//So let's do that up front.  Locally, it also tells us which organizations we can offer
+		syncEclRepository();
+
+		organization = run.getParamValue(ORGANIZATION_STR);
+		if (getApplicationContext() == null) {
+			//Running locally, so ask for what the JMS request would normally supply
+			organization = askOrganization(organization);
 		}
+		if (organization == null || organization.isBlank()) {
+			throw new TermServerScriptException(ORGANIZATION_STR + " parameter is required");
+		}
+		LOGGER.info("Organization '{}'", organization);
 		organizationConfig = loadOrganizationConfig(organization);
 
 		String prevRelease = project.getMetadata().getPreviousRelease();
@@ -83,7 +91,6 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 		previousReleaseBranch = "MAIN/" + SnomedUtils.formatReleaseDate(prevRelease);
 
 		highUsageHelper = HighUsageHelper.get();
-		reportHighUsage = highUsageHelper.containsUsageData(organization);
 
 		summaryTabIdx = PRIMARY_REPORT;
 	}
@@ -118,14 +125,13 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 	@Override
 	public Job getJob() {
 		JobParameters params = new JobParameters()
-				.add(ORGANIZATION_STR).withType(JobParameter.Type.STRING)
-				.add(EMAIL_LIST).withType(JobParameter.Type.STRING)
+				.add(ORGANIZATION_STR).withType(JobParameter.Type.STRING).withMandatory()
 				.build();
 		return new Job()
 				.withCategory(new JobCategory(JobType.REPORT, JobCategory.ADHOC_QUERIES))
-				.withName("Concept Impact Report")
+				.withName("Concept Movement Report")
 				.withDescription(
-						"This report runs a set of ECL queries taken from the GitHub project concept-movement-testing"
+						"This report runs a set of ECL queries taken from the GitHub project " + GIT_HUB_PROJECT
 								+ " and compares the results against the previous release to determine any movement of concepts, such as "
 								+ "when modelling has changed in a particular subhierarchy. ")
 				.withProductionStatus(ProductionStatus.PROD_READY)
@@ -174,8 +180,7 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 		//If it's active, new/changed and doesn't have a previous state, then it's totally new
 		return allConceptsSorted.stream()
 				.filter(Component::isActiveSafely)
-				.filter(Component::isNewOrChangedSinceLastRelease)
-				.filter(c -> c.getPreviousState() == null)
+				.filter(this::isNewConcept)
 				.toList();
 	}
 
@@ -188,8 +193,8 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 
 	private void runEcl(EclQueryConfig eclQueryConfig, int tabIdx) throws TermServerScriptException {
 		try {
-			Collection<Concept> currentConcepts = findConcepts(currentReleaseBranch, eclQueryConfig.ecl);
-			Collection<Concept> previousConcepts = findConcepts(previousReleaseBranch, eclQueryConfig.ecl);
+			Set<Concept> currentConcepts = new HashSet<>(findConcepts(currentReleaseBranch, eclQueryConfig.ecl));
+			Set<Concept> previousConcepts = new HashSet<>(findConcepts(previousReleaseBranch, eclQueryConfig.ecl));
 			MovementCollections movementCollections = calculateMovmentCollections(currentConcepts, previousConcepts);
 			determineHighUsageConcepts(movementCollections);
 
@@ -203,11 +208,13 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 
 	}
 
-	private MovementCollections calculateMovmentCollections(Collection<Concept> currentConcepts, Collection<Concept> previousConcepts) {
+	private MovementCollections calculateMovmentCollections(Set<Concept> currentConcepts, Set<Concept> previousConcepts) {
 		MovementCollections movementCollections = new MovementCollections();
-		//Count entirely new concepts as they will not have a previous state
+		//Entirely new concepts have changed since the last release, but there was no released state to record
+		//(unchanged concepts have no previous state either, but they keep their effective time)
 		movementCollections.newConcepts = currentConcepts.stream()
-				.filter(c -> !c.hasPreviousStateDataRecorded())
+				.filter(c -> !previousConcepts.contains(c))
+				.filter(this::isNewConcept)
 				.toList();
 
 		//Concepts inactivated, are those that were in the previous set, but are now inactive
@@ -222,29 +229,30 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 				.filter(Concept::isActiveSafely)
 				.toList();
 
-		//Concepts moved in are those that were not in the previous set, but are in the current set, and have a previous state
+		//Concepts moved in are existing concepts that were not in the previous set, but are in the current set.
+		//Often only their relationships have changed, so the concept itself may have no previous state recorded
 		movementCollections.conceptsMovedIn = currentConcepts.stream()
 				.filter(c -> !previousConcepts.contains(c))
-				.filter(Concept::hasPreviousStateDataRecorded)
+				.filter(c -> !isNewConcept(c))
 				.toList();
 
 		return movementCollections;
 	}
 
+	private boolean isNewConcept(Concept c) {
+		return c.isNewOrChangedSinceLastRelease() && !c.hasPreviousStateDataRecorded();
+	}
+
 	private void determineHighUsageConcepts(MovementCollections mc) {
-		//Do we have usage data for this organization?
-		if (reportHighUsage) {
-			//If so, we can determine which of the inactivated concepts are high usage
-			mc.highUsageInactivatedConcepts = mc.inactivatedConcepts.stream()
-					.filter(c -> highUsageHelper.isHighUsage(c, organization))
-					.toList();
-			mc.highUsageConceptsMovedOut = mc.conceptsMovedOut.stream()
-					.filter(c -> highUsageHelper.isHighUsage(c, organization))
-					.toList();
-			mc.highUsageConceptsMovedIn = mc.conceptsMovedIn.stream()
-					.filter(c -> highUsageHelper.isHighUsage(c, organization))
-					.toList();
-		}
+		mc.highUsageInactivatedConcepts = filterHighUsage(mc.inactivatedConcepts);
+		mc.highUsageConceptsMovedOut = filterHighUsage(mc.conceptsMovedOut);
+		mc.highUsageConceptsMovedIn = filterHighUsage(mc.conceptsMovedIn);
+	}
+
+	private List<Concept> filterHighUsage(Collection<Concept> concepts) {
+		return concepts.stream()
+				.filter(highUsageHelper::isHighUsage)
+				.toList();
 	}
 
 	private void reportMovement(int tabIdx, EclQueryConfig eclQueryConfig, int currentSize, MovementCollections mc) throws TermServerScriptException {
@@ -261,53 +269,122 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 		};
 	}
 
+	private String askOrganization(String suppliedValue) throws TermServerScriptException {
+		List<String> available = listSubfolderNames(LOCAL_REPO);
+		String defaultValue = suppliedValue;
+		if ((defaultValue == null || defaultValue.isBlank()) && available.size() == 1) {
+			defaultValue = available.get(0);
+		}
+		defaultValue = defaultValue == null ? "" : defaultValue;
+		print("Available: " + available);
+		print(ORGANIZATION_STR + " [" + defaultValue + "]: ");
+		String response = STDIN.nextLine().trim();
+		return response.isEmpty() ? defaultValue : response;
+	}
+
+	private void syncEclRepository() throws TermServerScriptException {
+		if (Files.isDirectory(LOCAL_REPO.resolve(".git"))) {
+			LOGGER.info("Refreshing ECL repository at {}", LOCAL_REPO.toAbsolutePath().normalize());
+			//Nobody edits this copy, so make it match the remote exactly
+			runGit("-C", LOCAL_REPO.toString(), "fetch", "--depth", "1", "origin", "HEAD");
+			runGit("-C", LOCAL_REPO.toString(), "reset", "--hard", "FETCH_HEAD");
+			runGit("-C", LOCAL_REPO.toString(), "clean", "-fdx");
+		} else {
+			LOGGER.info("Cloning {} into {}", GIT_HUB_URL, LOCAL_REPO.toAbsolutePath().normalize());
+			runGit("clone", "--depth", "1", GIT_HUB_URL, LOCAL_REPO.toString());
+		}
+	}
+
+	private void runGit(String... args) throws TermServerScriptException {
+		List<String> command = new ArrayList<>();
+		command.add("git");
+		command.addAll(Arrays.asList(args));
+		String commandStr = String.join(" ", command);
+		try {
+			Process process = new ProcessBuilder(command)
+					.redirectErrorStream(true)
+					.start();
+			try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+				reader.lines().forEach(line -> LOGGER.info("git: {}", line));
+			}
+			if (!process.waitFor(GIT_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
+				process.destroyForcibly();
+				throw new TermServerScriptException("Timed out after " + GIT_TIMEOUT_MINUTES + " minutes: " + commandStr);
+			}
+			if (process.exitValue() != 0) {
+				throw new TermServerScriptException("Failed with exit code " + process.exitValue() + " (see log): " + commandStr);
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new TermServerScriptException("Interrupted: " + commandStr, e);
+		} catch (IOException e) {
+			throw new TermServerScriptException("Unable to run: " + commandStr, e);
+		}
+	}
+
 	private OrganizationConfig loadOrganizationConfig(String organization) throws TermServerScriptException {
-		//Recursively search the local folder and create a
-		//ECLCategory for each subfolder found
-		//and then an ECLQueryConfig for each file found
-		//in the subfolder
+		//Each subfolder of the organization's folder is a category (one tab each),
+		//and each JSON file within a category is an ECL query
+		Path rootPath = LOCAL_REPO.resolve(organization);
+		if (!Files.isDirectory(rootPath)) {
+			throw new TermServerScriptException("No folder for organization '" + organization + "' in " + GIT_HUB_PROJECT
+					+ ".  Available: " + listSubfolderNames(LOCAL_REPO));
+		}
+
 		OrganizationConfig config = new OrganizationConfig();
 		config.organization = organization;
 		config.categories = new ArrayList<>();
-		Path rootPath = Paths.get(GIT_HUB_PROJECT, organization);
-		ObjectMapper objectMapper = new ObjectMapper();
+		ObjectMapper objectMapper = new ObjectMapper()
+				.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
 		LOGGER.info("Loading organization ECL config from {}", rootPath);
-		try (Stream<Path> paths = Files.walk(rootPath)) {
-			paths.filter(Files::isDirectory)
-				.forEach(path -> {
-					//skip the top level directory
-					if (!path.equals(rootPath)) {
-						EclCategory category = new EclCategory();
-						category.categoryName = path.getFileName().toString();
-						category.queries = new ArrayList<>();
-
-
-						try (Stream<Path> files = Files.list(path)) {
-							files.filter(Files::isRegularFile)
-									.forEach(file -> {
-										EclQueryConfig queryConfig = null;
-										try {
-											queryConfig = objectMapper.readValue(file.toFile(), EclQueryConfig.class);
-											queryConfig.name = file.getFileName().toString();
-											category.queries.add(queryConfig);
-											config.incrementEclCount();
-										} catch (IOException e) {
-											importErrors.add("Failed to read query config from " + file + DUE_TO + e.getMessage());
-										}
-									});
-						} catch (IOException e) {
-							importErrors.add("Failed to import category " + category + DUE_TO + e.getMessage());
-						}
-						config.categories.add(category);
-					}
-			});
-		} catch (IOException e) {
-			throw new TermServerScriptException("Failed to load '" + organization + "' organization config from " + rootPath, e);
+		for (Path categoryPath : listSorted(rootPath, Files::isDirectory)) {
+			EclCategory category = new EclCategory();
+			category.categoryName = categoryPath.getFileName().toString();
+			category.queries = new ArrayList<>();
+			for (Path file : listSorted(categoryPath, f -> Files.isRegularFile(f) && f.getFileName().toString().endsWith(JSON_EXTENSION))) {
+				loadQuery(objectMapper, file, category, config);
+			}
+			config.categories.add(category);
 		}
 
-		LOGGER.info("Loaded {} ECL configs from {}", config.eclCount, rootPath);
+		LOGGER.info("Loaded {} ECL configs in {} categories from {}", config.eclCount, config.categories.size(), rootPath);
 		return config;
+	}
+
+	private void loadQuery(ObjectMapper objectMapper, Path file, EclCategory category, OrganizationConfig config) {
+		try {
+			EclQueryConfig queryConfig = objectMapper.readValue(file.toFile(), EclQueryConfig.class);
+			if (queryConfig.ecl == null || queryConfig.ecl.isBlank()) {
+				importErrors.add("No ECL found in " + file);
+				return;
+			}
+			if (queryConfig.name == null || queryConfig.name.isBlank()) {
+				String filename = file.getFileName().toString();
+				queryConfig.name = filename.substring(0, filename.length() - JSON_EXTENSION.length());
+			}
+			category.queries.add(queryConfig);
+			config.incrementEclCount();
+		} catch (IOException e) {
+			importErrors.add("Failed to read query config from " + file + DUE_TO + e.getMessage());
+		}
+	}
+
+	private List<Path> listSorted(Path folder, Predicate<Path> filter) throws TermServerScriptException {
+		try (Stream<Path> paths = Files.list(folder)) {
+			return paths.filter(filter)
+					.filter(p -> !p.getFileName().toString().startsWith("."))
+					.sorted()
+					.toList();
+		} catch (IOException e) {
+			throw new TermServerScriptException("Failed to list " + folder, e);
+		}
+	}
+
+	private List<String> listSubfolderNames(Path folder) throws TermServerScriptException {
+		return listSorted(folder, Files::isDirectory).stream()
+				.map(p -> p.getFileName().toString())
+				.toList();
 	}
 
 	class MovementCollections {
@@ -339,7 +416,7 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 		private String formatCount(Collection<Concept> concepts, Collection<Concept> highUsage) {
 			StringBuilder sb = new StringBuilder();
 			sb.append(concepts.size());
-			if (reportHighUsage && highUsage != null) {
+			if (highUsage != null) {
 				sb.append(" (");
 				sb.append(highUsage.size());
 				sb.append(" high usage)");
@@ -369,11 +446,11 @@ public class ConceptImpactReport extends TermServerReport implements ReportClass
 
 		@JsonProperty("ecl")
 		String ecl;
-		ImpactAlertLevels alertLevels;
+		MovementAlertLevels alertLevels;
 		DetailLevel detailLevel;
 	}
 
-	static class ImpactAlertLevels {
+	static class MovementAlertLevels {
 		AlertTriggerEffect alertNew;
 		AlertTriggerEffect alertInactive;
 		AlertTriggerEffect highUsageAlertInactive;

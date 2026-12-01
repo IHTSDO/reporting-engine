@@ -16,48 +16,34 @@ public class HighUsageHelper implements ScriptConstants {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(HighUsageHelper.class);
 
-	public static final String SOURCE_UK_NHS = "uk-nhs";
+	private static final String HIGH_USAGE_FILE = "resources/HighVolumeSCTIDs.txt";
 
 	private static HighUsageHelper singleton;
 
-	Map<String, Map<String, Integer>> highUsagesMap = new HashMap<>();
+	private final Set<String> highUsageIds = new HashSet<>();
 
 	public static HighUsageHelper get() throws TermServerScriptException {
 		if (singleton == null) {
 			singleton = new HighUsageHelper();
-			singleton.loadUkUsage();
+			singleton.loadHighUsage();
 		}
 		return singleton;
 	}
 
-	private void loadUkUsage() throws TermServerScriptException {
-		String fileName = "resources/HighVolumeSCTIDs.txt";
-		LOGGER.debug("Loading UK High Usage {}", fileName );
-		Map<String, Integer> ukUsage = new HashMap<>();
-		highUsagesMap.put(SOURCE_UK_NHS, ukUsage);
-
+	private void loadHighUsage() throws TermServerScriptException {
+		LOGGER.debug("Loading high usage concepts from {}", HIGH_USAGE_FILE);
 		try {
-			List<String> lines = Files.readLines(new File(fileName), StandardCharsets.UTF_8);
-			for (String line : lines) {
-				String id = line.split(TAB)[0];
-				ukUsage.put(id, 1);
+			for (String line : Files.readLines(new File(HIGH_USAGE_FILE), StandardCharsets.UTF_8)) {
+				highUsageIds.add(line.split(TAB)[0]);
 			}
 		} catch (IOException e) {
-			throw new TermServerScriptException("Unable to read " + fileName, e);
+			throw new TermServerScriptException("Unable to read " + HIGH_USAGE_FILE, e);
 		}
-		LOGGER.debug("Loaded {} items of UK High Usage", ukUsage.size());
+		LOGGER.debug("Loaded {} high usage concepts", highUsageIds.size());
 	}
 
-	public boolean isHighUsage(Concept c, String source) {
-		Map<String, Integer> usage = highUsagesMap.get(source);
-		if (usage == null) {
-			throw new IllegalStateException("Usage requests from unknown source: " + source);
-		}
-		return usage.containsKey(c.getId());
-	}
-
-	public boolean containsUsageData(String source) {
-		return highUsagesMap.containsKey(source);
+	public boolean isHighUsage(Concept c) {
+		return highUsageIds.contains(c.getId());
 	}
 }
 
