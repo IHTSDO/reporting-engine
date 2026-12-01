@@ -8,6 +8,20 @@ public class ExecutionOptions {
 	boolean doIntegrityChecking = true;
 	boolean importAllRefsets = false;
 	boolean drivenByInputFile = false;
+	boolean projectRequired = true;
+
+	/**
+	 * For scripts that don't work on a project, eg ones that only call other services.  The user isn't asked for a
+	 * project, and MAIN is used unless one is given with -p
+	 */
+	public ExecutionOptions withNoProjectRequired() {
+		projectRequired = false;
+		return this;
+	}
+
+	public boolean isProjectRequired() {
+		return projectRequired;
+	}
 
 	public boolean isSnapshotImport() {
 		return doSnapshotImport;

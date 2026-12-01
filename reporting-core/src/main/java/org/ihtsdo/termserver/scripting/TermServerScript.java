@@ -205,6 +205,8 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 	 * ====================================================== */
 	public Scanner STDIN = new Scanner(System.in);
 	protected String projectName;
+	//Set false (via ExecutionOptions) for scripts that don't work on a project, so the user isn't asked for one
+	protected boolean projectRequired = true;
 	protected SnapshotConfiguration snapshotConfiguration = new SnapshotConfiguration();
 
 	public static Gson gson;
@@ -411,6 +413,11 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			initialiseSnomedServiceClients();
 		}
 
+		if (project == null && projectName == null && !projectRequired) {
+			LOGGER.info("No project required, running against {}", MAIN);
+			projectName = MAIN;
+		}
+
 		//Recover the full project path from authoring services, if not already fully specified
 		if (project == null) {
 			recoverProjectFromProjectName(projectName);
@@ -489,12 +496,15 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 		}
 		
 		if (headlessEnvironment == null) {
-			print("Specify Project " + (projectName==null?": ":"[" + projectName + "]: "));
-			String response = STDIN.nextLine().trim();
-			if (!response.isEmpty()) {
-				projectName = response;
-				if (jobRun != null) {
-					jobRun.setProject(response);
+			String response;
+			if (projectRequired) {
+				print("Specify Project " + (projectName==null?": ":"[" + projectName + "]: "));
+				response = STDIN.nextLine().trim();
+				if (!response.isEmpty()) {
+					projectName = response;
+					if (jobRun != null) {
+						jobRun.setProject(response);
+					}
 				}
 			}
 		

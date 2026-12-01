@@ -47,6 +47,7 @@ public abstract class TermServerReport extends TermServerScript {
 	protected void standardExecution(String[] args, ExecutionOptions options) throws TermServerScriptException {
 		try {
 			ReportSheetManager.setTargetFolderId(GFOLDER_ADHOC_REPORTS);
+			projectRequired = options.isProjectRequired();
 			init(args);
 			getSnapshotConfiguration().setLoadOtherReferenceSets(options.isImportAllRefsets());
 			if (options.isSnapshotImport()) {
