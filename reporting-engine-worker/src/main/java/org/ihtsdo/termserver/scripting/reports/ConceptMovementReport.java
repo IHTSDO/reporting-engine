@@ -48,6 +48,15 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 	private static final String JSON_EXTENSION = ".json";
 	private static final long GIT_TIMEOUT_MINUTES = 5;
 	private static final String DUE_TO = " due to: ";
+	private static final String RUN = "Run";
+	private static final String OVERALL = "Overall";
+	private static final String AUTHORING_CYCLE = "Authoring cycle";
+	private static final String ALERT_LEVEL = "Alert level";
+	private static final String TRIGGERED_BY = "Triggered by";
+	private static final String ECLS_RUN = "ECLs run";
+	private static final String ECLS_FAILED = "ECLs failed";
+	//An ECL that fails can't tell us what has moved, so it must not let the report look quiet
+	private static final int FAILED_ECL_ALERT_LEVEL = 10;
 
 	private String currentReleaseBranch;
 	private String previousReleaseBranch;
@@ -55,6 +64,8 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 	private String organization;
 	private OrganizationConfig organizationConfig;
 	private List<String> importErrors = new ArrayList<>();
+	private String eclRepositoryCommit;
+	private AlertResult overallAlert = new AlertResult();
 
 	//One high usage list serves every organization: popular concepts are popular everywhere, and it only modifies the score
 	private HighUsageHelper highUsageHelper;
@@ -93,6 +104,7 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		highUsageHelper = HighUsageHelper.get();
 
 		summaryTabIdx = PRIMARY_REPORT;
+		includeSecondaryCounts = true;  //High usage counts, alongside each movement count
 	}
 	
 	@Override
@@ -102,15 +114,19 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		generateTabNamesAndColumnHeadings(tabNames, columnHeadings);
 		super.postInit(tabNames.toArray(new String[0]), columnHeadings.toArray(new String[0]));
 
+		report(PRIMARY_REPORT, RUN);
+		report(PRIMARY_REPORT, "", ORGANIZATION_STR, organization);
+		report(PRIMARY_REPORT, "", "Compared", currentReleaseBranch + " vs " + previousReleaseBranch);
+		report(PRIMARY_REPORT, "", "ECL repository", GIT_HUB_URL + " @ " + eclRepositoryCommit);
 		for (String error : importErrors) {
-			report (PRIMARY_REPORT, error);
+			report(PRIMARY_REPORT, "", "Configuration error", error);
 		}
 	}
 
 	private void generateTabNamesAndColumnHeadings(List<String> tabNames, List<String> columnHeadings) {
 		//The first couple of tabs for summary and created/inactivated concepts are constant
 		tabNames.add("Summary");
-		columnHeadings.add("Category, Item, Count");
+		columnHeadings.add("Category, Item, Value, High Usage, , ");
 
 		tabNames.add("New and Inactivated");
 		columnHeadings.add("SCTID, FSN, SemTag, Action");
@@ -118,7 +134,7 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		//Then we have a tab for each category
 		for (EclCategory category : organizationConfig.categories) {
 			tabNames.add(category.categoryName);
-			columnHeadings.add("ECL Name, Concept, Newly Created, Inactivated, Moved Out, Moved In");
+			columnHeadings.add("ECL Name, Concepts, New, Inactivated, Moved Out, Moved In, Alert Level, Triggered By");
 		}
 	}
 
@@ -148,14 +164,26 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 
 		for (EclCategory category : organizationConfig.categories) {
 			reportOutputTab++;
+			//A category's alert level is the highest of its ECLs'
+			AlertResult categoryAlert = new AlertResult();
 			if (category.queries.isEmpty()) {
 				report(reportOutputTab, "No ECL queries configured for this category");
 			} else {
 				for (EclQueryConfig eclQueryConfig : category.queries) {
-					runEcl(eclQueryConfig, reportOutputTab);
+					AlertResult eclAlert = runEcl(category, eclQueryConfig, reportOutputTab);
+					categoryAlert.raiseTo(eclAlert.level, eclAlert.triggeredBy);
 				}
 			}
+			incrementSummaryCount(category.categoryName, ALERT_LEVEL, categoryAlert.level);
 		}
+
+		//The overall alert level is what a caller (eg Jenkins) compares against its threshold
+		summaryDetails.put(ISSUE_COUNT, overallAlert.level);
+		report(PRIMARY_REPORT, "");
+		report(PRIMARY_REPORT, OVERALL);
+		report(PRIMARY_REPORT, "", ALERT_LEVEL, overallAlert.level);
+		report(PRIMARY_REPORT, "", TRIGGERED_BY, overallAlert.triggeredBy);
+		reportSummaryCounts(PRIMARY_REPORT);
 	}
 
 	private void listNewAndInactivatedConcepts(int tabIdx) throws TermServerScriptException {
@@ -166,12 +194,12 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		LOGGER.debug("Sorted");
 
 		for (Concept c : getConceptsNewlyCreated(allConceptsSorted)) {
-			incrementSummaryInformation("New Concepts");
+			incrementSummaryCount(AUTHORING_CYCLE, "New concepts");
 			report(tabIdx, c, "Created");
 		}
 
 		for (Concept c : getConceptsNewlyInactivated(allConceptsSorted)) {
-			incrementSummaryInformation("Inactivated");
+			incrementSummaryCount(AUTHORING_CYCLE, "Inactivated concepts");
 			report(tabIdx, c, "Inactivated");
 		}
 	}
@@ -191,21 +219,52 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 				.toList();
 	}
 
-	private void runEcl(EclQueryConfig eclQueryConfig, int tabIdx) throws TermServerScriptException {
+	private AlertResult runEcl(EclCategory category, EclQueryConfig eclQueryConfig, int tabIdx) throws TermServerScriptException {
+		String categoryName = category.categoryName;
+		AlertResult alert = new AlertResult();
 		try {
 			Set<Concept> currentConcepts = new HashSet<>(findConcepts(currentReleaseBranch, eclQueryConfig.ecl));
 			Set<Concept> previousConcepts = new HashSet<>(findConcepts(previousReleaseBranch, eclQueryConfig.ecl));
-			MovementCollections movementCollections = calculateMovmentCollections(currentConcepts, previousConcepts);
-			determineHighUsageConcepts(movementCollections);
+			MovementCollections mc = calculateMovmentCollections(currentConcepts, previousConcepts);
+			determineHighUsageConcepts(mc);
+			alert = evaluateAlert(eclQueryConfig, mc);
 
-			//Are we reporting this ECL via summary numbers, or with the details?
-			reportMovement(tabIdx, eclQueryConfig, currentConcepts.size(), movementCollections);
-
+			report(tabIdx, eclQueryConfig.name, currentConcepts.size(), mc.getNewConceptCount(), mc.getInactivatedConceptCount(),
+					mc.getConceptsMovedOutCount(), mc.getConceptsMovedInCount(), alert.level, alert.triggeredBy);
+			recordCategoryCounts(categoryName, mc);
 		} catch (Exception e) {
-			report(tabIdx, eclQueryConfig.name + " ecl attempted " + eclQueryConfig.ecl);
-			report(tabIdx, eclQueryConfig.name + " failed due to " + e.getMessage());
+			LOGGER.error("ECL {} failed: {}", eclQueryConfig.name, eclQueryConfig.ecl, e);
+			incrementSummaryCount(categoryName, ECLS_FAILED);
+			alert.raiseTo(FAILED_ECL_ALERT_LEVEL, "ECL failed: " + e.getMessage());
+			report(tabIdx, eclQueryConfig.name, "", "", "", "", "", alert.level, alert.triggeredBy);
 		}
+		overallAlert.raiseTo(alert.level, categoryName + " / " + eclQueryConfig.name + ": " + alert.triggeredBy);
+		return alert;
+	}
 
+	private AlertResult evaluateAlert(EclQueryConfig eclQueryConfig, MovementCollections mc) {
+		AlertResult alert = new AlertResult();
+		for (AlertType alertType : AlertType.values()) {
+			int movementCount = mc.getCount(alertType);
+			AlertTriggerEffect configured = eclQueryConfig.getTrigger(alertType);
+			int triggerCount = (configured == null || configured.count == null) ? 1 : Math.max(1, configured.count);
+			int level = (configured == null || configured.setLevel == null) ? alertType.defaultLevel : configured.setLevel;
+			if (movementCount >= triggerCount) {
+				alert.raiseTo(level, alertType.label + " (" + movementCount + ")");
+			}
+		}
+		return alert;
+	}
+
+	private void recordCategoryCounts(String categoryName, MovementCollections mc) {
+		incrementSummaryCount(categoryName, ECLS_RUN);
+		incrementSummaryCount(categoryName, AlertType.NEW.label, mc.newConcepts.size());
+		incrementSummaryCount(categoryName, AlertType.INACTIVE.label, mc.inactivatedConcepts.size());
+		incrementSummaryCount(categoryName, AlertType.MOVED_OUT.label, mc.conceptsMovedOut.size());
+		incrementSummaryCount(categoryName, AlertType.MOVED_IN.label, mc.conceptsMovedIn.size());
+		incrementSecondaryCount(categoryName, AlertType.INACTIVE.label, mc.highUsageInactivatedConcepts.size());
+		incrementSecondaryCount(categoryName, AlertType.MOVED_OUT.label, mc.highUsageConceptsMovedOut.size());
+		incrementSecondaryCount(categoryName, AlertType.MOVED_IN.label, mc.highUsageConceptsMovedIn.size());
 	}
 
 	private MovementCollections calculateMovmentCollections(Set<Concept> currentConcepts, Set<Concept> previousConcepts) {
@@ -255,20 +314,6 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 				.toList();
 	}
 
-	private void reportMovement(int tabIdx, EclQueryConfig eclQueryConfig, int currentSize, MovementCollections mc) throws TermServerScriptException {
-		//We will always report the summary counts first
-		report(tabIdx, eclQueryConfig.name, currentSize, generateSummaryCounts(mc));
-	}
-
-	private String[] generateSummaryCounts(MovementCollections mc) {
-		return new String[] {
-				mc.getNewConceptCount(),
-				mc.getInactivatedConceptCount(),
-				mc.getConceptsMovedOutCount(),
-				mc.getConceptsMovedInCount()
-		};
-	}
-
 	private String askOrganization(String suppliedValue) throws TermServerScriptException {
 		List<String> available = listSubfolderNames(LOCAL_REPO);
 		String defaultValue = suppliedValue;
@@ -286,26 +331,37 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		if (Files.isDirectory(LOCAL_REPO.resolve(".git"))) {
 			LOGGER.info("Refreshing ECL repository at {}", LOCAL_REPO.toAbsolutePath().normalize());
 			//Nobody edits this copy, so make it match the remote exactly
-			runGit("-C", LOCAL_REPO.toString(), "fetch", "--depth", "1", "origin", "HEAD");
-			runGit("-C", LOCAL_REPO.toString(), "reset", "--hard", "FETCH_HEAD");
-			runGit("-C", LOCAL_REPO.toString(), "clean", "-fdx");
+			runGitInRepo("fetch", "--depth", "1", "origin", "HEAD");
+			runGitInRepo("reset", "--hard", "FETCH_HEAD");
+			runGitInRepo("clean", "-fdx");
 		} else {
 			LOGGER.info("Cloning {} into {}", GIT_HUB_URL, LOCAL_REPO.toAbsolutePath().normalize());
 			runGit("clone", "--depth", "1", GIT_HUB_URL, LOCAL_REPO.toString());
 		}
+		eclRepositoryCommit = runGitInRepo("rev-parse", "--short", "HEAD").trim();
 	}
 
-	private void runGit(String... args) throws TermServerScriptException {
+	private String runGitInRepo(String... args) throws TermServerScriptException {
+		List<String> repoArgs = new ArrayList<>(List.of("-C", LOCAL_REPO.toString()));
+		repoArgs.addAll(Arrays.asList(args));
+		return runGit(repoArgs.toArray(new String[0]));
+	}
+
+	private String runGit(String... args) throws TermServerScriptException {
 		List<String> command = new ArrayList<>();
 		command.add("git");
 		command.addAll(Arrays.asList(args));
 		String commandStr = String.join(" ", command);
+		StringBuilder output = new StringBuilder();
 		try {
 			Process process = new ProcessBuilder(command)
 					.redirectErrorStream(true)
 					.start();
 			try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-				reader.lines().forEach(line -> LOGGER.info("git: {}", line));
+				reader.lines().forEach(line -> {
+					LOGGER.info("git: {}", line);
+					output.append(line).append("\n");
+				});
 			}
 			if (!process.waitFor(GIT_TIMEOUT_MINUTES, TimeUnit.MINUTES)) {
 				process.destroyForcibly();
@@ -314,6 +370,7 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 			if (process.exitValue() != 0) {
 				throw new TermServerScriptException("Failed with exit code " + process.exitValue() + " (see log): " + commandStr);
 			}
+			return output.toString();
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new TermServerScriptException("Interrupted: " + commandStr, e);
@@ -397,6 +454,18 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 		Collection<Concept> highUsageConceptsMovedOut;
 		Collection<Concept> highUsageConceptsMovedIn;
 
+		public int getCount(AlertType alertType) {
+			return switch (alertType) {
+				case NEW -> newConcepts.size();
+				case MOVED_IN -> conceptsMovedIn.size();
+				case INACTIVE -> inactivatedConcepts.size();
+				case MOVED_OUT -> conceptsMovedOut.size();
+				case HIGH_USAGE_MOVED_IN -> highUsageConceptsMovedIn.size();
+				case HIGH_USAGE_INACTIVE -> highUsageInactivatedConcepts.size();
+				case HIGH_USAGE_MOVED_OUT -> highUsageConceptsMovedOut.size();
+			};
+		}
+
 		public String getNewConceptCount() {
 			return formatCount(newConcepts, null);
 		}
@@ -446,24 +515,77 @@ public class ConceptMovementReport extends TermServerReport implements ReportCla
 
 		@JsonProperty("ecl")
 		String ecl;
-		MovementAlertLevels alertLevels;
+
 		DetailLevel detailLevel;
-	}
 
-	static class MovementAlertLevels {
+		//Optional per-ECL overrides of the default alert levels, named as in the content-movement-testing README
+		@JsonProperty("alertNew")
 		AlertTriggerEffect alertNew;
-		AlertTriggerEffect alertInactive;
-		AlertTriggerEffect highUsageAlertInactive;
-		AlertTriggerEffect alertMovedOut;
+		@JsonProperty("alertMovedIn")
 		AlertTriggerEffect alertMovedIn;
-		AlertTriggerEffect highUsageAlertMovedOut;
+		@JsonProperty("alertInactive")
+		AlertTriggerEffect alertInactive;
+		@JsonProperty("alertMovedOut")
+		AlertTriggerEffect alertMovedOut;
+		@JsonProperty("highUsageAlertMovedIn")
 		AlertTriggerEffect highUsageAlertMovedIn;
+		@JsonProperty("highUsageAlertInactive")
+		AlertTriggerEffect highUsageAlertInactive;
+		@JsonProperty("highUsageAlertMovedOut")
+		AlertTriggerEffect highUsageAlertMovedOut;
 
+		AlertTriggerEffect getTrigger(AlertType alertType) {
+			return switch (alertType) {
+				case NEW -> alertNew;
+				case MOVED_IN -> alertMovedIn;
+				case INACTIVE -> alertInactive;
+				case MOVED_OUT -> alertMovedOut;
+				case HIGH_USAGE_MOVED_IN -> highUsageAlertMovedIn;
+				case HIGH_USAGE_INACTIVE -> highUsageAlertInactive;
+				case HIGH_USAGE_MOVED_OUT -> highUsageAlertMovedOut;
+			};
+		}
 	}
 
 	static class AlertTriggerEffect {
-		int triggerCount;
-		int setLevel;
+		//How many concepts must show this movement to trigger the alert (default 1)
+		@JsonProperty("count")
+		Integer count;
+
+		//The alert level set when triggered (default per AlertType)
+		@JsonProperty("setLevel")
+		Integer setLevel;
 	}
 
+	enum AlertType {
+		NEW("New", 1),
+		MOVED_IN("Moved in", 4),
+		INACTIVE("Inactivated", 5),
+		HIGH_USAGE_MOVED_IN("High usage moved in", 6),
+		HIGH_USAGE_INACTIVE("High usage inactivated", 7),
+		MOVED_OUT("Moved out", 8),
+		HIGH_USAGE_MOVED_OUT("High usage moved out", 10);
+
+		final String label;
+		final int defaultLevel;
+
+		AlertType(String label, int defaultLevel) {
+			this.label = label;
+			this.defaultLevel = defaultLevel;
+		}
+	}
+
+	static class AlertResult {
+		int level = 0;
+		String triggeredBy = "";
+
+		void raiseTo(int newLevel, String reason) {
+			if (newLevel > level) {
+				level = newLevel;
+				triggeredBy = reason;
+			} else if (newLevel == level && newLevel > 0) {
+				triggeredBy = triggeredBy + "\n" + reason;
+			}
+		}
+	}
 }
