@@ -24,6 +24,7 @@ public class ResourceDataLoader extends AbstractS3Component {
 																"preposition-exceptions.txt",
 																"prepositions.txt",
 																"repeated-word-exceptions.txt",
+																"semantic-tag-translations-nl.tsv",
 																"us-to-gb-acceptable-terms-map.txt",
 																"us-to-gb-preferred-terms-map.txt"
 														};
