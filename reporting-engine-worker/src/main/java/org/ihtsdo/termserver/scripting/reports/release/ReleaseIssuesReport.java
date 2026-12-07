@@ -20,6 +20,7 @@ import org.ihtsdo.termserver.scripting.domain.mrcm.MRCMAttributeDomain;
 import org.ihtsdo.termserver.scripting.reports.TermServerReport;
 import org.ihtsdo.termserver.scripting.util.AcceptableCharacterValidator;
 import org.ihtsdo.termserver.scripting.util.DialectChecker;
+import org.ihtsdo.termserver.scripting.util.SemtagHelper;
 import org.ihtsdo.termserver.scripting.util.SnomedUtils;
 import org.ihtsdo.termserver.scripting.util.WhitelistHelper;
 import org.snomed.otf.owltoolkit.conversion.ConversionException;
@@ -71,6 +72,7 @@ import static org.ihtsdo.termserver.scripting.util.UnacceptableCharacters.*;
  RP-878 Check Interprets/Has Interpretation attributes not grouped with any other attribute
  RP-126 Check for leading, trailing and double spaces in terms
  RP-1176 Don't treat a term ending in "spp." as a possible text definition
+ RP-1185 Check translated FSNs carry a valid semantic tag that is the translation of the English FSN's
  */
 public class ReleaseIssuesReport extends TermServerReport implements ReportClass {
 
@@ -90,6 +92,8 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 	private static final String DUE = " due ";
 	private static final String CONCEPT_MODULE = "Concept module ";
 	private static final String REFSET_FIELD = " refset field ";
+	private static final String UNKNOWN_TRANSLATED_SEMTAG = "Translated FSN has an unknown semantic tag";
+	private static final String MISMATCHED_TRANSLATED_SEMTAG = "Translated FSN semantic tag does not match English FSN";
 
 	Set<String> stopWords = new HashSet<>();
 	List<String> wordsOftenTypedInReverse = new ArrayList<>();
@@ -109,6 +113,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 	private List<String> prepositionExceptions;
 	private List<String> repeatedWordExceptions;
 	Map<String, Concept> semTagHierarchyMap = new HashMap<>();
+	private SemtagHelper semtagHelper;
 	List<Concept> allConceptsSorted;
 
 	private static final int MUT_IDX_MODULEID = 1;
@@ -274,6 +279,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 		}
 
 		semTagHierarchyMap.put("(regime/therapy)", gl.getConcept("243120004|Regimes and therapies (regime/therapy)|"));
+		semtagHelper = new SemtagHelper();
 	}
 
 	@Override
@@ -337,6 +343,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 		extraneousSpaces();
 		missingSemanticTag();
 		semTagInCorrectHierarchy();
+		translatedSemtags();
 		repeatedWordGroups();
 		reviewContractions();
 		//Splitting every description into an array is expensive, so run checks for
@@ -701,6 +708,39 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 						reportAndIncrementCategoryCount(ISSUES, c, !recentlyTouched.contains(c), issueStr, "-", isActive(c, c.getFSNDescription()), entry.getValue());
 					}
 				}
+			}
+		}
+	}
+
+	//RP-1185 Translated FSN semtags must be known for their language, and be the translation of the English FSN's semtag
+	private void translatedSemtags() throws TermServerScriptException {
+		initialiseSummary(UNKNOWN_TRANSLATED_SEMTAG);
+		initialiseSummary(MISMATCHED_TRANSLATED_SEMTAG);
+		Set<String> translatedLanguages = semtagHelper.getTranslatedLanguages();
+		for (Concept c : allActiveConceptsSorted) {
+			Description englishFsn = c.getFSNDescription();
+			if (englishFsn != null) {
+				checkTranslatedSemtags(c, englishFsn, translatedLanguages);
+			}
+		}
+	}
+
+	private void checkTranslatedSemtags(Concept c, Description englishFsn, Set<String> translatedLanguages) throws TermServerScriptException {
+		String englishSemtag = SnomedUtilsBase.deconstructFSN(englishFsn.getTerm(), true)[1];
+		for (Description d : c.getDescriptions(ActiveState.ACTIVE, List.of(DescriptionType.FSN))) {
+			if (!translatedLanguages.contains(d.getLang()) || !inScope(d)) {
+				continue;
+			}
+			String translatedSemtag = SnomedUtilsBase.deconstructFSN(d.getTerm(), true)[1];
+			//An INT concept moving hierarchy changes the English FSN but leaves the translation as it was,
+			//so the issue is only legacy if neither FSN has changed
+			boolean isLegacy = isLegacySimple(d) && isLegacySimple(englishFsn);
+			String legacy = isLegacy ? "Y" : "N";
+			String expected = semtagHelper.getTranslation(englishSemtag, d.getLang());
+			if (!semtagHelper.isKnownSemtag(translatedSemtag, d.getLang())) {
+				reportAndIncrementCategoryCount(ISSUES, c, isLegacy, UNKNOWN_TRANSLATED_SEMTAG, legacy, isActive(c, d), d);
+			} else if (expected != null && !semtagHelper.isTranslationOf(translatedSemtag, englishSemtag, d.getLang())) {
+				reportAndIncrementCategoryCount(ISSUES, c, isLegacy, MISMATCHED_TRANSLATED_SEMTAG, legacy, isActive(c, d), d, "Expected (" + expected + ")");
 			}
 		}
 	}
