@@ -47,6 +47,9 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 	//that file separators should always be the backslash
 	private static final String BWD_SLASH = "\\\\";
 	private static final String FWD_SLASH = "/";
+	private static final String UNABLE_TO_TRANSLATE_ACCEPTABILITY = "Unable to translate Acceptability ";
+	private static final String UNRECOGNISED_CASE_SIGNIFICANCE = "Do not recognise case significance indicator : ";
+	private static final String FOR_CONCEPT = " for concept ";
 	
 	// Regular expression to match numbers with at least 8 digits
 	private static final String SCTID_REGEX = "\\b\\d{8,}\\b";
@@ -100,7 +103,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 		if (a.equals(Acceptability.ACCEPTABLE)) {
 			return "A";
 		}
-		throw new TermServerScriptException("Unable to translate Acceptability " + a);
+		throw new TermServerScriptException(UNABLE_TO_TRANSLATE_ACCEPTABILITY + a);
 	}
 	
 	public static String translateAcceptabilityToSCTID(Acceptability a) throws TermServerScriptException {
@@ -111,7 +114,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 		if (a.equals(Acceptability.ACCEPTABLE)) {
 			return SCTID_ACCEPTABLE_TERM;
 		}
-		throw new TermServerScriptException("Unable to translate Acceptability " + a);
+		throw new TermServerScriptException(UNABLE_TO_TRANSLATE_ACCEPTABILITY + a);
 	}
 	
 	public static Acceptability translateAcceptabilityFromChar (char a) throws TermServerScriptException {
@@ -126,7 +129,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 		if (a == 'N') {
 			return null;
 		}
-		throw new TermServerScriptException("Unable to translate Acceptability " + a);
+		throw new TermServerScriptException(UNABLE_TO_TRANSLATE_ACCEPTABILITY + a);
 	}
 	
 	public static Acceptability translateAcceptability(String sctid) throws TermServerScriptException {
@@ -475,7 +478,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 			case "CASE_INSENSITIVE" -> CaseSignificance.CASE_INSENSITIVE;
 			case "INITIAL_CHARACTER_CASE_INSENSITIVE" -> CaseSignificance.INITIAL_CHARACTER_CASE_INSENSITIVE;
 			default ->
-					throw new TermServerScriptException("Do not recognise case significance indicator : " + caseSignificanceIndicatorStr);
+					throw new TermServerScriptException(UNRECOGNISED_CASE_SIGNIFICANCE + caseSignificanceIndicatorStr);
 		};
 	}
 	
@@ -485,7 +488,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 			case "ci" -> CaseSignificance.CASE_INSENSITIVE;
 			case "cI" -> CaseSignificance.INITIAL_CHARACTER_CASE_INSENSITIVE;
 			default ->
-					throw new TermServerScriptException("Do not recognise case significance indicator : " + caseSignificanceIndicatorStr);
+					throw new TermServerScriptException(UNRECOGNISED_CASE_SIGNIFICANCE + caseSignificanceIndicatorStr);
 		};
 	}
 	
@@ -495,7 +498,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 			case "ci" -> SCTID_ENTIRE_TERM_CASE_INSENSITIVE;
 			case "cl", "cI" -> SCTID_ONLY_INITIAL_CHAR_CASE_INSENSITIVE;
 			default ->
-					throw new TermServerScriptException("Do not recognise case significance indicator : " + caseSignificanceIndicator);
+					throw new TermServerScriptException(UNRECOGNISED_CASE_SIGNIFICANCE + caseSignificanceIndicator);
 		};
 	}
 	
@@ -514,7 +517,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 			case SCTID_ENTIRE_TERM_CASE_INSENSITIVE -> "ci";
 			case SCTID_ONLY_INITIAL_CHAR_CASE_INSENSITIVE -> "cI";
 			default ->
-					throw new TermServerScriptException("Do not recognise case significance indicator : " + caseSignificanceSctId);
+					throw new TermServerScriptException(UNRECOGNISED_CASE_SIGNIFICANCE + caseSignificanceSctId);
 		};
 	}
 	
@@ -541,7 +544,7 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 			case SCTID_ENTIRE_TERM_CASE_INSENSITIVE -> CaseSignificance.CASE_INSENSITIVE;
 			case SCTID_ONLY_INITIAL_CHAR_CASE_INSENSITIVE -> CaseSignificance.INITIAL_CHARACTER_CASE_INSENSITIVE;
 			default ->
-					throw new TermServerScriptException("Do not recognise case significance indicator : " + caseSignificanceSctId);
+					throw new TermServerScriptException(UNRECOGNISED_CASE_SIGNIFICANCE + caseSignificanceSctId);
 		};
 	}
 
@@ -864,12 +867,12 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 				try {
 					value = Integer.parseInt(rel.getConcreteValue().getValue());
 				} catch (Exception e) {
-					throw new TermServerScriptException("Attempt to recover non-integer value " + rel.getConcreteValue() + " on type " + type + " for concept " + c);
+					throw new TermServerScriptException("Attempt to recover non-integer value " + rel.getConcreteValue() + " on type " + type + FOR_CONCEPT + c);
 				}
 			} else if (!rel.isConcrete()) {
-				throw new TermServerScriptException("Attempt to recover concrete value from non-concrete type " + type + " for concept " + c);
+				throw new TermServerScriptException("Attempt to recover concrete value from non-concrete type " + type + FOR_CONCEPT + c);
 			} else if (value != null) {
-				throw new TermServerScriptException("Unexpected multiple " + type + " for concept " + c);
+				throw new TermServerScriptException("Unexpected multiple " + type + FOR_CONCEPT + c);
 			}
 		}
 		return value;
@@ -2269,6 +2272,48 @@ public class SnomedUtils extends SnomedUtilsBase implements ScriptConstants {
 			}
 		}
 		return false;
+	}
+
+	public static String toExpression(Expressable e, CharacteristicType charType) {
+		//Inactive concepts do not have expressions
+		if (!e.isActiveSafely()) {
+			return "Concept Inactive";
+		}
+		StringBuilder expression = new StringBuilder(e.getDefinitionStatus().equals(DefinitionStatus.FULLY_DEFINED) ? "=== " : "<<< ");
+		
+		//Parents may not be maintained if we're working with a loaded concept.
+		//Work with active IS_A relationships instead
+		expression.append(e.getRelationships(charType, IS_A, ActiveState.ACTIVE).stream()
+				.map(Relationship::getTarget)
+				.map(Concept::toString)
+				.collect(Collectors.joining (" + \n")));
+		
+		if (hasModel(e, charType)) {
+			expression.append(" : \n");
+
+			//Add any ungrouped attributes
+			boolean isFirstGroup = true;
+			for (RelationshipGroup group : e.getRelationshipGroups(charType)) {
+				if (isFirstGroup) {
+					isFirstGroup = false;
+				} else {
+					expression.append(",\n");
+				}
+				expression.append(group.isGrouped() ? "{" : "");
+				expression.append(group.getRelationships().stream()
+						.map(r -> "  " + r.toString())
+						.sorted()
+						.collect(Collectors.joining(",\n")));
+				expression.append(group.isGrouped() ? " }" : "");
+			}
+		}
+		return expression.toString();
+	}
+	
+	private static boolean hasModel(Expressable e, CharacteristicType charType) {
+		//A concept has a model if it has any active attributes ie relationships that are not IS_A
+		return e.getRelationships(charType, ActiveState.ACTIVE).stream()
+				.anyMatch(r -> !r.getType().equals(IS_A));
 	}
 
 	public static String toExpression(DefinitionStatus definitionStatus, List<RelationshipGroup> groups) {

@@ -10,8 +10,9 @@ import org.ihtsdo.otf.exception.TermServerScriptException;
 import com.google.gson.annotations.Expose;
 import com.google.gson.annotations.SerializedName;
 import org.ihtsdo.otf.rest.client.terminologyserver.pojo.ComponentStore;
+import org.ihtsdo.termserver.scripting.util.SnomedUtils;
 
-public class Axiom extends Expressable implements ScriptConstants {
+public class Axiom extends Component implements Expressable, ScriptConstants {
 
 	@SerializedName(value="axiomId", alternate="id")
 	@Expose
@@ -103,6 +104,11 @@ public class Axiom extends Expressable implements ScriptConstants {
 	
 	public String toString() {
 		return toExpression(CharacteristicType.STATED_RELATIONSHIP);
+	}
+
+	@Override
+	public String toExpression(CharacteristicType charType) {
+		return SnomedUtils.toExpression(this, charType);
 	}
 
 	public Axiom clone(String id, Concept c) {

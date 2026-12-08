@@ -1140,7 +1140,7 @@ public class GraphLoader implements ScriptConstants, ComponentStore {
 						}
 					}
 					
-					c.addInactivationIndicator(inactivation);
+					c.recordInactivationIndicator(inactivation);
 				} else if (inactivation.getRefsetId().equals(SCTID_DESC_INACT_IND_REFSET)) {
 					Description d = getDescription(lineItems[INACT_IDX_REFCOMPID]);
 					//Do we already have this indicator?  Copy the released flag if so
@@ -1151,7 +1151,7 @@ public class GraphLoader implements ScriptConstants, ComponentStore {
 							inactivation.setPreviousState(existing.getMutableFields());
 						}
 					}
-					d.addInactivationIndicator(inactivation);
+					d.recordInactivationIndicator(inactivation);
 				}
 			} else {
 				isHeaderLine = false;

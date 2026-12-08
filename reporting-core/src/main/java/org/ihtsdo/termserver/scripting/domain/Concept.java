@@ -14,14 +14,14 @@ import org.ihtsdo.termserver.scripting.util.SnomedUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.snomed.otf.owltoolkit.domain.ObjectPropertyAxiomRepresentation;
-import org.snomed.otf.script.Script;
 
 import com.google.gson.annotations.Expose;
 import com.google.gson.annotations.SerializedName;
 
-public class Concept extends Expressable implements ScriptConstants, Comparable<Concept> {
+public class Concept extends ComponentWithAssociations implements Expressable, ScriptConstants, Comparable<Concept> {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(Concept.class);
+	private static final String CONCEPT_PREFIX = "Concept ";
 
 	@SerializedName(value="conceptId", alternate="id")
 	@Expose
@@ -55,14 +55,6 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 	@Expose
 	private boolean isLeafInferred;
 	
-	@SerializedName("inactivationIndicator")
-	@Expose
-	private InactivationIndicator inactivationIndicator;
-	
-	@SerializedName("associationTargets")
-	@Expose
-	private AssociationTargets associationTargets;
-	
 	@SerializedName("classAxioms")
 	@Expose
 	private List<Axiom> classAxioms;
@@ -86,16 +78,10 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 	private String assignedAuthor;
 	private String reviewer;
 	boolean isModified = false; //indicates if has been modified in current processing run
-	private String deletionEffectiveTime;
-	private boolean isDeleted = false;
 	private int depth = NOT_SET;
 	private int maxDepth = NOT_SET;
 	private Long statedAttribSum = null;  //Allows cached quick comparison of relationships
 	
-	//Note that these values are used when loading from RF2 where multiple entries can exist.
-	//When interacting with the TS, only one inactivation indicator is used (see above).
-	private List<InactivationIndicatorEntry> inactivationIndicatorEntries;
-	private List<AssociationEntry> associationEntries;
 	private List<AxiomEntry> axiomEntries;
 	private ObjectPropertyAxiomRepresentation objectPropertyAxiom;
 
@@ -794,7 +780,7 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 	
 	public List<Description> getDescriptions(ActiveState a) {
 		if (descriptions == null) {
-			throw new IllegalStateException("Concept " + this + " has no descriptions");
+			throw new IllegalStateException(CONCEPT_PREFIX + this + " has no descriptions");
 		}
 		return descriptions.stream()
 				.filter(d -> SnomedUtils.descriptionHasActiveState(d, a))
@@ -957,7 +943,7 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 
 	public Description getFSNDescription(String lang) {
 		if (descriptions == null) {
-			String err = "Concept " + conceptId + " |" + getFsn() + "| has no descriptions";
+			String err = CONCEPT_PREFIX + conceptId + " |" + getFsn() + "| has no descriptions";
 			throw new IllegalArgumentException(err);
 		}
 		for (Description d : descriptions) {
@@ -1068,54 +1054,11 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 		return getConceptId().compareTo(c.getConceptId());
 	}
 
-	public List<InactivationIndicatorEntry> getInactivationIndicatorEntries() {
-		if (inactivationIndicatorEntries == null) {
-			inactivationIndicatorEntries = new ArrayList<>();
-		}
-		return inactivationIndicatorEntries;
-	}
-	
-	public List<InactivationIndicatorEntry> getInactivationIndicatorEntries(ActiveState activeState) {
-		if (activeState.equals(ActiveState.BOTH)) {
-			return getInactivationIndicatorEntries();
-		} else {
-			boolean isActive = activeState.equals(ActiveState.ACTIVE);
-			List<InactivationIndicatorEntry> selectedInactivationIndicatortEntries = new ArrayList<>();
-			for (InactivationIndicatorEntry i : getInactivationIndicatorEntries()) {
-				if (i.isActiveSafely() == isActive) {
-					selectedInactivationIndicatortEntries.add(i);
-				}
-			}
-			return selectedInactivationIndicatortEntries;
-		}
-	}
-	
-	public List<AssociationEntry> getAssociationEntries() {
-		if (associationEntries == null) {
-			associationEntries = new ArrayList<>();
-		}
-		return associationEntries;
-	}
-	
-	public List<AssociationEntry> getAssociationEntries(ActiveState activeState) {
-		return getAssociationEntries(activeState, false); //All associations by default
-	}
-	
-	public List<AssociationEntry> getAssociationEntries(ActiveState activeState, String refsetId, boolean historicalAssociationsOnly) {
-		return getAssociationEntries().stream()
-				.filter(a -> a.hasActiveState(activeState))
-				.filter(a -> refsetId == null || a.getRefsetId().contentEquals(refsetId))
-				.filter(a -> !historicalAssociationsOnly || Script.isHistoricalRefset(a.getRefsetId()))
-				.collect(Collectors.toList());
+	@Override
+	public String toExpression(CharacteristicType charType) {
+		return SnomedUtils.toExpression(this, charType);
 	}
 
-	public List<AssociationEntry> getAssociationEntries(ActiveState activeState, boolean historicalAssociationsOnly) {
-		return getAssociationEntries().stream()
-				.filter(a -> a.hasActiveState(activeState))
-				.filter(a -> !historicalAssociationsOnly || Script.isHistoricalRefset(a.getRefsetId()))
-				.collect(Collectors.toList());
-	}
-	
 	public List<AxiomEntry> getAxiomEntries() {
 		if (axiomEntries == null) {
 			axiomEntries = new ArrayList<>();
@@ -1165,28 +1108,6 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 				SnomedUtils.translateDefnStatusToSctid(definitionStatus)};
 	}
 
-	public void setInactivationIndicatorEntries(
-			List<InactivationIndicatorEntry> inactivationIndicatorEntries) {
-		this.inactivationIndicatorEntries = inactivationIndicatorEntries;
-	}
-
-	public boolean isDeleted() {
-		return isDeleted;
-	}
-
-	public void delete(String deletionEffectiveTime) {
-		this.isDeleted = true;
-		this.deletionEffectiveTime = deletionEffectiveTime;
-	}
-
-	public InactivationIndicator getInactivationIndicator() {
-		return inactivationIndicator;
-	}
-
-	public void setInactivationIndicator(InactivationIndicator inactivationIndicator) {
-		this.inactivationIndicator = inactivationIndicator;
-	}
-
 	public static ConceptChange fromRf2Delta(String[] lineItems) {
 		return (ConceptChange) fillFromRf2(new ConceptChange(lineItems[CON_IDX_ID]), lineItems);
 	}
@@ -1233,26 +1154,6 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 		return conceptType==null?"": conceptType.toString();
 	}
 
-	public void addInactivationIndicator(InactivationIndicatorEntry i) {
-		//Remove inactivation indicator first incase we're replacing it
-		getInactivationIndicatorEntries().remove(i);
-		getInactivationIndicatorEntries().add(i);
-		if (i.isActiveSafely()) {
-			setInactivationIndicator(SnomedUtils.translateInactivationIndicator(i.getInactivationReasonId()));
-		}
-	}
-
-	public AssociationTargets getAssociationTargets() {
-		if (associationTargets == null) {
-			associationTargets = new AssociationTargets();
-		}
-		return associationTargets;
-	}
-
-	public void setAssociationTargets(AssociationTargets associationTargets) {
-		this.associationTargets = associationTargets;
-	}
-	
 	public Concept clone() {
 		return clone(null, false);
 	}
@@ -1284,7 +1185,7 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 		clone.setDefinitionStatus(getDefinitionStatus());
 		clone.setModuleId(getModuleId());
 		clone.setConceptType(conceptType);
-		clone.setInactivationIndicator(inactivationIndicator);
+		clone.recordInactivationIndicator(getInactivationIndicator());
 		clone.setReleased(released);
 		clone.setFsn(getFsn());
 		clone.setDepth(depth);
@@ -1360,13 +1261,13 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 		
 		//If we're keeping IDs, copy any inactivation indicators and historical associations also.
 		if (keepIds) {
-			clone.inactivationIndicatorEntries = getInactivationIndicatorEntries().stream()
+			clone.setInactivationIndicatorEntries(getInactivationIndicatorEntries().stream()
 					.map(i -> i.clone(keepIds))
-					.collect(Collectors.toList());
+					.collect(Collectors.toCollection(ArrayList::new)));
 					
-			clone.associationEntries = getAssociationEntries().stream()
+			clone.getAssociationEntries().addAll(getAssociationEntries().stream()
 				.map(a -> a.clone(keepIds))
-				.collect(Collectors.toList());
+				.toList());
 			
 			for (AssociationEntry entry : clone.getAssociationEntries()) {
 				SnomedUtils.addHistoricalAssociationInTsForm(clone, entry);
@@ -1669,24 +1570,6 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 		
 	}
 
-	public InactivationIndicatorEntry getInactivationIndicatorEntry(String indicatorId) {
-		for (InactivationIndicatorEntry i : getInactivationIndicatorEntries()) {
-			if (i.getId().equals(indicatorId)) {
-				return i;
-			}
-		}
-		return null;
-	}
-
-	public AssociationEntry getAssociationEntry(String assocId) {
-		for (AssociationEntry a : getAssociationEntries()) {
-			if (a.getId().equals(assocId)) {
-				return a;
-			}
-		}
-		return null;
-	}
-
 	public boolean fsnContainsAny(List<String> words) {
 		if (words == null) {
 			return false;
@@ -1811,13 +1694,8 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 	private void removeInactiveComponents() {
 		descriptions.removeIf(c -> !c.isActiveSafely());
 		relationships.removeIf(c -> !c.isActiveSafely());
-		if (inactivationIndicatorEntries != null) {
-			inactivationIndicatorEntries.removeIf(c -> !c.isActiveSafely());
-		}
-		
-		if (associationEntries != null) {
-			associationEntries.removeIf(c -> !c.isActiveSafely());
-		}
+		getInactivationIndicatorEntries().removeIf(c -> !c.isActiveSafely());
+		getAssociationEntries().removeIf(c -> !c.isActiveSafely());
 		
 		if (axiomEntries != null) {
 			axiomEntries.removeIf(c -> !c.isActiveSafely());
@@ -1915,7 +1793,7 @@ public class Concept extends Expressable implements ScriptConstants, Comparable<
 				if (axiomEntry == null) {
 					axiomEntry = r.getAxiomEntry();
 				} else if (!axiomEntry.equals(r.getAxiomEntry())) {
-					throw new IllegalStateException("Concept " + conceptId + " has multiple axioms in use");
+					throw new IllegalStateException(CONCEPT_PREFIX + conceptId + " has multiple axioms in use");
 				}
 			}
 		}

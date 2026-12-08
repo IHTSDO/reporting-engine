@@ -52,21 +52,12 @@ public class InactivationIndicatorEntry extends RefsetMember implements ScriptCo
 		return i;
 	}
 	
-	public static InactivationIndicatorEntry withDefaults (Concept c, String sctIdInactivationIndicator) {
+	public static InactivationIndicatorEntry withDefaults (ComponentWithAssociations c, String inactivationReasonId) {
 		InactivationIndicatorEntry i = withDefaults();
-		i.setRefsetId(SCTID_CON_INACT_IND_REFSET);
-		i.setInactivationReasonId(sctIdInactivationIndicator);
-		i.setReferencedComponentId(c.getId());
-		return i;
-	}
-	
-	public static InactivationIndicatorEntry withDefaults (Description d, String inactivationReasonId) {
-		InactivationIndicatorEntry i = withDefaults();
-		i.setRefsetId(SCTID_DESC_INACT_IND_REFSET);
+		i.setRefsetId(c instanceof Concept ? SCTID_CON_INACT_IND_REFSET : SCTID_DESC_INACT_IND_REFSET);
 		i.setInactivationReasonId(inactivationReasonId);
-		i.setModuleId(d.getModuleId());
-		i.setReferencedComponentId(d.getId());
-		i.setDirty();
+		i.setModuleId(c.getModuleId());
+		i.setReferencedComponentId(c.getId());
 		return i;
 	}
 	

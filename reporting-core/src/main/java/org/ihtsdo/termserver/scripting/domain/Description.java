@@ -17,7 +17,7 @@ import org.ihtsdo.termserver.scripting.util.SnomedUtils;
 import com.google.gson.annotations.Expose;
 import com.google.gson.annotations.SerializedName;
 
-public class Description extends Component implements ScriptConstants, Serializable {
+public class Description extends ComponentWithAssociations implements ScriptConstants, Serializable {
 
 	private static boolean padTerm = false;
 
@@ -49,24 +49,8 @@ public class Description extends Component implements ScriptConstants, Serializa
 	@Expose
 	private Map<String, Acceptability> acceptabilityMap = null;
 	
-	@SerializedName("inactivationIndicator")
-	@Expose
-	private InactivationIndicator inactivationIndicator;
-	
-	@SerializedName("associationTargets")
-	@Expose
-	private AssociationTargets associationTargets;
-	
 	private transient List<LangRefsetEntry> langRefsetEntries;
-	private transient boolean isDeleted = false;
-	private transient String deletionEffectiveTime;
 	
-	//Note that these values are used when loading from RF2 where multiple entries can exist.
-	//When interacting with the TS, only one inactivation indicator is used (see above).
-	private transient List<InactivationIndicatorEntry> inactivationIndicatorEntries;
-	
-	private transient List<AssociationEntry> associationEntries;
-
 	private transient Set<RefsetMember> otherRefsetMembers;
 	
 	/**
@@ -349,55 +333,6 @@ public class Description extends Component implements ScriptConstants, Serializa
 		return clone;
 	}
 
-	public InactivationIndicator getInactivationIndicator() {
-		return inactivationIndicator;
-	}
-
-	public void setInactivationIndicator(InactivationIndicator ii) {
-		this.inactivationIndicator = ii;
-
-		if (ii == null) {
-			//Consider we might want to inactivate any inactivation indicator entries here
-			return;
-		}
-
-		//Do we already have an inactivation indicator to modify, or are we creating a new one?
-		String reasonSCTID = SnomedUtils.translateInactivationIndicator(ii);
-		//Attempt reuse of existing inactivation indicator as follows:  active and matching reason, inactivate and matching reason
-		//active and not matching, inactive and not matching.
-		if (reuseInactivationIndicator(reasonSCTID, true, true) ||
-				reuseInactivationIndicator(reasonSCTID, false, true) ||
-				reuseInactivationIndicator(reasonSCTID, true, false) ||
-				reuseInactivationIndicator(reasonSCTID, false, false)) {
-			return;
-		}
-		//If we get here, we need to create a new inactivation indicator entry
-		InactivationIndicatorEntry iie = InactivationIndicatorEntry.withDefaults(this, reasonSCTID);
-		this.getInactivationIndicatorEntries().add(iie);
-	}
-
-	private boolean reuseInactivationIndicator(String reasonSCTID, boolean existingActive, boolean matchingReason) {
-		for (InactivationIndicatorEntry iie : getInactivationIndicatorEntries()) {
-			if (iie.isActiveSafely() == existingActive &&
-					(matchingReason && iie.getInactivationReasonId().equals(reasonSCTID) ||
-							!matchingReason && !iie.getInactivationReasonId().equals(reasonSCTID))) {
-				//If we're active and we match, we don't actually have to do anything - indicator is already set correctly
-				if (existingActive && matchingReason) {
-					return true;
-				} else {
-					iie.setInactivationReasonId(reasonSCTID);
-					iie.setActive(true);
-					iie.setDirty();
-					return true;
-				}
-			} else {
-				//If we're not reusing this SCTID, set it to inactive
-				iie.setActive(false);
-			}
-		}
-		return false;
-	}
-
 	public void setAcceptability(String refsetId, Acceptability acceptability) throws TermServerScriptException {
 		setAcceptability(refsetId, acceptability, false);
 	}
@@ -585,15 +520,6 @@ public class Description extends Component implements ScriptConstants, Serializa
 		this.setInactivationIndicator(indicator);
 	}
 
-	public boolean isDeleted() {
-		return isDeleted;
-	}
-
-	public void delete(String deletionEffectiveTime) {
-		this.isDeleted = true;
-		this.deletionEffectiveTime = deletionEffectiveTime;
-	}
-	
 	public static void fillFromRf2(Description d, String[] lineItems) throws TermServerScriptException {
 		d.setDescriptionId(lineItems[DES_IDX_ID]);
 		//d.setActive(lineItems[DES_IDX_ACTIVE].equals("1"));  //Set this directly when loading RF2
@@ -704,60 +630,6 @@ public class Description extends Component implements ScriptConstants, Serializa
 		return new ArrayList<>();
 	}
 	
-	public List<InactivationIndicatorEntry> getInactivationIndicatorEntries() {
-		if (inactivationIndicatorEntries == null) {
-			inactivationIndicatorEntries = new ArrayList<>();
-		}
-		return inactivationIndicatorEntries;
-	}
-	
-	public void addInactivationIndicator(InactivationIndicatorEntry i) {
-		//Replace any indicators with the same UUID
-		getInactivationIndicatorEntries().remove(i);
-		getInactivationIndicatorEntries().add(i);
-		if (isOverallDeterminantOfInactivationReason(i) && i.isActiveSafely()) {
-			setInactivationIndicator(SnomedUtils.translateInactivationIndicator(i.getInactivationReasonId()));
-		}
-	}
-
-	private boolean isOverallDeterminantOfInactivationReason(InactivationIndicatorEntry i) {
-		//Is this the newest entry of all the inactivation indicators we have for this description?
-		//An empty effective time indicates an unpublished change, which is always the newest.
-		if (StringUtils.isEmpty(i.getEffectiveTime())) {
-			return true;
-		}
-		for (InactivationIndicatorEntry other : getInactivationIndicatorEntries()) {
-			if (other.equals(i)) {
-				continue;
-			}
-			if (StringUtils.isEmpty(other.getEffectiveTime())
-					|| other.getEffectiveTime().compareTo(i.getEffectiveTime()) > 0) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	public List<InactivationIndicatorEntry> getInactivationIndicatorEntries(ActiveState activeState) {
-		if (activeState.equals(ActiveState.BOTH)) {
-			return getInactivationIndicatorEntries();
-		} else {
-			boolean isActive = activeState.equals(ActiveState.ACTIVE);
-			List<InactivationIndicatorEntry> selectedInactivationIndicatortEntries = new ArrayList<>();
-			for (InactivationIndicatorEntry i : getInactivationIndicatorEntries()) {
-				if (i.isActiveSafely() == isActive) {
-					selectedInactivationIndicatortEntries.add(i);
-				}
-			}
-			return selectedInactivationIndicatortEntries;
-		}
-	}
-	
-	public void setInactivationIndicatorEntries(
-			List<InactivationIndicatorEntry> inactivationIndicatorEntries) {
-		this.inactivationIndicatorEntries = inactivationIndicatorEntries;
-	}
-
 	@Override
 	public String getId() {
 		return getDescriptionId();
@@ -810,63 +682,6 @@ public class Description extends Component implements ScriptConstants, Serializa
 		return differences;
 	}
 	
-	public List<AssociationEntry> getAssociationEntries() {
-		if (associationEntries == null) {
-			associationEntries = new ArrayList<>();
-		}
-		return associationEntries;
-	}
-	
-	public List<AssociationEntry> getAssociationEntries(ActiveState activeState) {
-		return getAssociationEntries(activeState, false); //All associations by default
-	}
-
-	public List<AssociationEntry> getAssociationEntries(ActiveState activeState, boolean historicalAssociationsOnly) {
-		if (activeState.equals(ActiveState.BOTH)) {
-			List<AssociationEntry> selectedAssociations = new ArrayList<>();
-			for (AssociationEntry h : getAssociationEntries()) {
-				//TODO Find a better way of working out if an association is a historical association
-				if ((!historicalAssociationsOnly ||	h.getRefsetId().startsWith("9000000"))) {
-					selectedAssociations.add(h);
-				}
-			}
-			return selectedAssociations;
-		} else {
-			boolean isActive = activeState.equals(ActiveState.ACTIVE);
-			List<AssociationEntry> selectedAssociations = new ArrayList<>();
-			for (AssociationEntry h : getAssociationEntries()) {
-				//TODO Find a better way of working out if an association is a historical association
-				if (h.isActiveSafely() == isActive && (!historicalAssociationsOnly ||
-					(h.getRefsetId().startsWith("9000000")))) {
-					selectedAssociations.add(h);
-				}
-			}
-			return selectedAssociations;
-		}
-	}
-
-	public InactivationIndicatorEntry getInactivationIndicatorEntry(String indicatorId) {
-		for (InactivationIndicatorEntry i : getInactivationIndicatorEntries()) {
-			if (i.getId().equals(indicatorId)) {
-				return i;
-			}
-		}
-		return null;
-	}
-
-	public AssociationEntry getAssociationEntry(String assocId) {
-		if (associationEntries == null) {
-			return null;
-		}
-		
-		for (AssociationEntry i : associationEntries) {
-			if (i.getId().equals(assocId)) {
-				return i;
-			}
-		}
-		return null;
-	}
-
 	public void setDirty(String[] refsetIds) {
 		for (String refsetId : refsetIds) {
 			for (LangRefsetEntry l : getLangRefsetEntries(ActiveState.ACTIVE, refsetId)) {
@@ -895,17 +710,6 @@ public class Description extends Component implements ScriptConstants, Serializa
 		return super.getMutableFieldCount() + 3;
 	}
 	
-	public AssociationTargets getAssociationTargets() {
-		if (associationTargets == null) {
-			associationTargets = new AssociationTargets();
-		}
-		return associationTargets;
-	}
-
-	public void setAssociationTargets(AssociationTargets associationTargets) {
-		this.associationTargets = associationTargets;
-	}
-
 	public void calculateAcceptabilityMap() throws TermServerScriptException {
 		if (langRefsetEntries == null) {
 			throw new IllegalStateException("Must have langrefset entries loaded from RF2 to calculate acceptability map");
@@ -974,19 +778,5 @@ public class Description extends Component implements ScriptConstants, Serializa
 
 	public void removeLangRefsetEntry(LangRefsetEntry l) {
 		langRefsetEntries.remove(l);
-	}
-
-	public InactivationIndicatorEntry getFirstActiveInactivationIndicatorEntry() {
-		InactivationIndicatorEntry found = null;
-		for (InactivationIndicatorEntry i : getInactivationIndicatorEntries()) {
-			if (i.isActiveSafely()) {
-				if (found != null) {
-					throw new IllegalStateException("Multiple active inactivation indicators found for " + this);
-				} else {
-					found = i;
-				}
-			}
-		}
-		return found;
 	}
 }

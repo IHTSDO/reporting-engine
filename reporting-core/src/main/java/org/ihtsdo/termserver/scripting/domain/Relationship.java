@@ -13,6 +13,8 @@ import java.util.*;
 
 public class Relationship extends Component implements IRelationship, ScriptConstants, Comparable<Relationship> {
 
+	private static final String TARGET_DIFFERENT_IN = "Target is different in ";
+
 	@SerializedName("relationshipId")
 	@Expose
 	private String relationshipId;
@@ -37,13 +39,9 @@ public class Relationship extends Component implements IRelationship, ScriptCons
 	
 	private Concept source;
 	
-	private boolean isDeleted = false;
-	
 	private AxiomEntry axiomEntry;  //Used when loading from RF2
 	
 	private Axiom axiom; //Used when loading from TS
-	
-	private String deletionEffectiveTime;
 	
 	@SerializedName("concreteValue")
 	@Expose
@@ -394,15 +392,6 @@ public class Relationship extends Component implements IRelationship, ScriptCons
 		}
 	}
 
-	public boolean isDeleted() {
-		return isDeleted;
-	}
-
-	public void delete(String deletionEffectiveTime) {
-		this.isDeleted = true;
-		this.deletionEffectiveTime = deletionEffectiveTime;
-	}
-
 	@Override
 	public String getId() {
 		return relationshipId;
@@ -503,13 +492,13 @@ public class Relationship extends Component implements IRelationship, ScriptCons
 		
 		if ((this.isConcrete() && !otherR.isConcrete()) ||
 				(!this.isConcrete() && otherR.isConcrete())) {
-			differences.add("Target is different in " + name + ": " + (this.isConcrete()?"is concrete":"is not concrete") + " vs " + (otherR.isConcrete()?"is concrete":"is not concrete"));
+			differences.add(TARGET_DIFFERENT_IN + name + ": " + (this.isConcrete()?"is concrete":"is not concrete") + " vs " + (otherR.isConcrete()?"is concrete":"is not concrete"));
 		} else if (isConcrete()) {
 			if (!this.getConcreteValue().equals(otherR.getConcreteValue())) {
-				differences.add("Target is different in " + name + ": " + this.getConcreteValue() + " vs " + otherR.getConcreteValue());
+				differences.add(TARGET_DIFFERENT_IN + name + ": " + this.getConcreteValue() + " vs " + otherR.getConcreteValue());
 			}
 		} else if (!this.getTarget().equals(otherR.getTarget())) {
-				differences.add("Target is different in " + name + ": " + this.getTarget() + " vs " + otherR.getTarget());
+				differences.add(TARGET_DIFFERENT_IN + name + ": " + this.getTarget() + " vs " + otherR.getTarget());
 		}
 		
 		if (!this.getCharacteristicType().equals(otherR.getCharacteristicType())) {
