@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 public class MpMpfValidation extends DrugsReport implements ReportClass {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(MpMpfValidation.class);
+	private static final String RADIOACTIVE_ISOTOPE = "89457008"; // |Radioactive isotope (substance)|
 
 	public static void main(String[] args) throws TermServerScriptException {
 		Map<String, String> params = new HashMap<>();
@@ -84,7 +85,8 @@ public class MpMpfValidation extends DrugsReport implements ReportClass {
 			if (r.getType().equals(HAS_PRECISE_INGRED) || r.getType().equals(HAS_ACTIVE_INGRED) ) {
 				Concept ingredient = r.getTarget();
 				for (Relationship ir :  ingredient.getRelationships(CharacteristicType.INFERRED_RELATIONSHIP, ActiveState.ACTIVE)) {
-					if (ir.getType().equals(IS_MODIFICATION_OF)) {
+					//RP-1178 Radiopharmaceuticals are the exception, allowed MP/MPFs for modified substances
+					if (ir.getType().equals(IS_MODIFICATION_OF) && !isRadioactiveIsotope(ir.getTarget())) {
 						report(c, issueStr, ingredient, "is modification of", ir.getTarget());
 					}
 				}
@@ -92,6 +94,9 @@ public class MpMpfValidation extends DrugsReport implements ReportClass {
 		}
 	}
 
-
+	private boolean isRadioactiveIsotope(Concept substance) throws TermServerScriptException {
+		return substance.getAncestors(NOT_SET, CharacteristicType.INFERRED_RELATIONSHIP, true)
+				.contains(gl.getConcept(RADIOACTIVE_ISOTOPE));
+	}
 
 }
