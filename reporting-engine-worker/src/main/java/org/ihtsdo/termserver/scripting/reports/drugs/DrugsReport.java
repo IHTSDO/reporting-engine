@@ -137,6 +137,9 @@ public abstract class DrugsReport extends TermServerReport implements ReportClas
 		this.isRecentlyTouchedConceptsOnly = drugsReport.isRecentlyTouchedConceptsOnly;
 		this.recentlyTouchedConcepts = drugsReport.recentlyTouchedConcepts;
 		this.reportedAsMalformed = drugsReport.reportedAsMalformed;
+		this.grouperSubstanceUsage.putAll(drugsReport.grouperSubstanceUsage);
+		this.presAttributes.addAll(drugsReport.presAttributes);
+		this.concAttributes.addAll(drugsReport.concAttributes);
 	}
 
 	@FunctionalInterface
