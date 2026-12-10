@@ -46,9 +46,6 @@ public class DrugsModelingAndTerming extends DrugsReport {
 
 	@Override
 	public void runJob() throws TermServerScriptException {
-		doseFormWithTimedDelivery.add(gl.getConcept("385114002 |Prolonged-release transdermal patch (dose form)|"));
-		doseFormWithTimedDelivery.add(gl.getConcept("764772008 |Prolonged-release vaginal ring (dose form)|"));
-		timeUnits.add(gl.getConcept("258702006 |hour (qualifier value)|"));
 		validateDrugsModeling();
 		validateTherapeuticRole();
 		reportSummaryCounts(SECONDARY_REPORT, SUMMARY_SORT_ORDER.COUNT);
@@ -56,6 +53,8 @@ public class DrugsModelingAndTerming extends DrugsReport {
 	}
 
 	public void validateDrugsModeling() throws TermServerScriptException {
+		//Populated here rather than in runJob, so that reports which link to this one (eg the Legacy report) also get them
+		populateTimedDeliveryConcepts();
 		double conceptsConsidered = 0;
 		for (Concept c : allDrugs) {
 			 if (isRecentlyTouchedConceptsOnly && !recentlyTouchedConcepts.contains(c)) {
@@ -71,6 +70,12 @@ public class DrugsModelingAndTerming extends DrugsReport {
 			}
 		}
 		LOGGER.info("Drugs validation complete");
+	}
+
+	private void populateTimedDeliveryConcepts() throws TermServerScriptException {
+		doseFormWithTimedDelivery.add(gl.getConcept("385114002 |Prolonged-release transdermal patch (dose form)|"));
+		doseFormWithTimedDelivery.add(gl.getConcept("764772008 |Prolonged-release vaginal ring (dose form)|"));
+		timeUnits.add(gl.getConcept("258702006 |hour (qualifier value)|"));
 	}
 
 	private boolean shouldSkipForVaccineMode(Concept c) throws TermServerScriptException {
