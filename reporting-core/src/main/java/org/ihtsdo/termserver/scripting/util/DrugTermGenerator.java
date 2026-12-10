@@ -346,7 +346,12 @@ public class DrugTermGenerator extends TermGenerator {
 		String unitOfPresentation = DrugUtils.getAttributeType(c, HAS_UNIT_OF_PRESENTATION, isFSN, langRefset);
 		String doseForm = DrugUtils.getDosageForm(c, isFSN, langRefset);
 		boolean isActuation = unitOfPresentation.equals("actuation");
-		
+
+		//Where strength is given per unit of time, that's the denominator, not the unit of presentation
+		if (DrugUtils.hasStrengthPerUnitOfTime(c, CharacteristicType.STATED_RELATIONSHIP)) {
+			return " " + doseForm;
+		}
+
 		if (INCLUDE_UNIT_OF_PRESENTATION ||
 				(hasAttribute(c, HAS_UNIT_OF_PRESENTATION) 
 						&& !doseForm.endsWith(unitOfPresentation)
@@ -557,7 +562,8 @@ public class DrugTermGenerator extends TermGenerator {
 			
 			//Are we adding the denominator strength and units?
 			String denominatorStr = "";
-			if (SPECIFY_DENOMINATOR || hasAttribute(c, HAS_CONC_STRENGTH_DENOM_VALUE)) {
+			if (SPECIFY_DENOMINATOR || hasAttribute(c, HAS_CONC_STRENGTH_DENOM_VALUE)
+					|| DrugUtils.hasStrengthPerUnitOfTime(c, charType)) {
 				denominatorStr = "/";
 				String denStrenStr = SnomedUtils.getConcreteValue(c, new Concept[] {HAS_PRES_STRENGTH_DENOM_VALUE, HAS_CONC_STRENGTH_DENOM_VALUE}, r.getGroupId(), charType);
 				if (!denStrenStr.equals("1") || isFSN) {

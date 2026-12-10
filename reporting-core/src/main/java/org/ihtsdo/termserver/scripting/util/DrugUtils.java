@@ -55,6 +55,7 @@ public class DrugUtils implements ScriptConstants {
 	static Map<String, Concept> doseFormConceptMap;
 	static Map<String, Concept> unitOfPresentationConceptMap;
 	static Map<String, Concept> unitOfMeasureConceptMap;
+	static Set<Concept> unitsOfTime;
 	static Map<String, Concept> substanceMap;
 
 	private DrugUtils() {
@@ -273,6 +274,31 @@ public class DrugUtils implements ScriptConstants {
 			valueStr = value.getPreferredSynonym(langRefset).getTerm();
 		}
 		return StringUtils.deCapitalize(valueStr);
+	}
+
+	public static boolean isUnitOfTime(Concept unit) throws TermServerScriptException {
+		if (unitsOfTime == null) {
+			populateUnitsOfTime();
+		}
+		return unitsOfTime.contains(unit);
+	}
+
+	private static void populateUnitsOfTime() throws TermServerScriptException {
+		Concept unitOfTime = GraphLoader.getGraphLoader().getConcept("258695005", false, true); // |Unit of time (qualifier value)|
+		unitsOfTime = new HashSet<>(unitOfTime.getDescendants(NOT_SET));
+	}
+
+	/**
+	 * Some dose forms (eg prolonged-release patches) express their presentation strength per unit of time,
+	 * eg 50 microgram/24 hour, rather than per unit of presentation.
+	 */
+	public static boolean hasStrengthPerUnitOfTime(Concept c, CharacteristicType charType) throws TermServerScriptException {
+		for (Relationship r : c.getRelationships(charType, HAS_PRES_STRENGTH_DENOM_UNIT, ActiveState.ACTIVE)) {
+			if (isUnitOfTime(r.getTarget())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static boolean isModificationOf(Concept specific, Concept general) {

@@ -30,7 +30,6 @@ public class DrugsModelingAndTerming extends DrugsReport {
 	private static final String PRECISELY = "precisely";
 
 	private final Set<Concept> doseFormWithTimedDelivery = new HashSet<>();
-	private final Set<Concept> timeUnits = new HashSet<>();
 
 	public static void main(String[] args) throws TermServerScriptException {
 		Map<String, String> params = new HashMap<>();
@@ -75,7 +74,6 @@ public class DrugsModelingAndTerming extends DrugsReport {
 	private void populateTimedDeliveryConcepts() throws TermServerScriptException {
 		doseFormWithTimedDelivery.add(gl.getConcept("385114002 |Prolonged-release transdermal patch (dose form)|"));
 		doseFormWithTimedDelivery.add(gl.getConcept("764772008 |Prolonged-release vaginal ring (dose form)|"));
-		timeUnits.add(gl.getConcept("258702006 |hour (qualifier value)|"));
 	}
 
 	private boolean shouldSkipForVaccineMode(Concept c) throws TermServerScriptException {
@@ -912,7 +910,7 @@ public class DrugsModelingAndTerming extends DrugsReport {
 	}
 
 	private boolean isTimedReleaseWithTimeUnit(Concept c, Concept denomUnit) throws TermServerScriptException {
-		return doseFormWithTimedDelivery.contains(getDoseForm(c)) && timeUnits.contains(denomUnit);
+		return doseFormWithTimedDelivery.contains(getDoseForm(c)) && DrugUtils.isUnitOfTime(denomUnit);
 	}
 
 
