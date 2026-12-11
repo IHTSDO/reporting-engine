@@ -21,6 +21,7 @@ import java.util.*;
 
 public class ArchiveCurator extends TermServerReport {
     private static final Logger LOGGER = LoggerFactory.getLogger(ArchiveCurator.class);
+    private static final String SKIPPED = "SKIPPED";
     private static final List<String> NON_PUBLISHED_PACKAGE_TERMS = List.of("_MEMBER_", "_BETA_", "_PREPROD_", "_PREPRODUCTION_", "_Fake_", "_Identifier_", "f", "x", "MSSP", "ISRS", "RECALL");
 
     private final ResourceManager resourceManagerSource;
@@ -97,7 +98,7 @@ public class ArchiveCurator extends TermServerReport {
             Set<String> potentials = extractPotentialPackages(codeSystemShortName, effectiveTime, potentialPackages);
             if (potentials.isEmpty()) {
                 LOGGER.info("No published RF2 package found for {}_{}/{}; skipping.", codeSystemShortName, moduleId, effectiveTime);
-                report(1, codeSystemShortName, effectiveTime, "SKIPPED", timeTaken(start), "No RF2 package found");
+                report(1, codeSystemShortName, effectiveTime, SKIPPED, timeTaken(start), "No RF2 package found");
                 continue;
             }
 
@@ -110,7 +111,7 @@ public class ArchiveCurator extends TermServerReport {
 
                 if (potentials.size() != 1) {
                     LOGGER.info("Too many published RF2 packages found for {}_{}/{}; skipping.", codeSystemShortName, moduleId, effectiveTime);
-                    report(1, codeSystemShortName, effectiveTime, "SKIPPED", timeTaken(start), "Too many RF2 packages found: " + String.join(",", potentialsCopy));
+                    report(1, codeSystemShortName, effectiveTime, SKIPPED, timeTaken(start), "Too many RF2 packages found: " + String.join(",", potentialsCopy));
                     for (String potenitalCopy : potentialsCopy) {
                         report(2, codeSystemShortName, effectiveTime, potenitalCopy);
                     }
@@ -124,7 +125,7 @@ public class ArchiveCurator extends TermServerReport {
                 for (ModuleMetadata moduleMetadatum : moduleMetadata) {
                     if (moduleMetadatum.getEffectiveTime().toString().equals(effectiveTime)) {
                         LOGGER.info("Entry already exists for {}_{}/{}; skipping.", codeSystemShortName, moduleId, effectiveTime);
-                        report(1, codeSystemShortName, effectiveTime, "SKIPPED", timeTaken(start), "Already exists");
+                        report(1, codeSystemShortName, effectiveTime, SKIPPED, timeTaken(start), "Already exists");
                         continue nextTuple;
                     }
                 }
@@ -142,7 +143,8 @@ public class ArchiveCurator extends TermServerReport {
                     continue nextTuple;
                 }
 
-                moduleStorageCoordinator.upload(codeSystemShortName, moduleId, effectiveTime, rf2Package);
+                //Packages being copied from the release buckets have already been published
+                moduleStorageCoordinator.upload(codeSystemShortName, moduleId, effectiveTime, rf2Package, true);
                 report(1, codeSystemShortName, effectiveTime, "UPLOADED", timeTaken(start), "");
                 LOGGER.info("Successfully uploaded to {}_{}/{}", codeSystemShortName, moduleId, effectiveTime);
             } catch (Exception e) {
@@ -201,25 +203,25 @@ public class ArchiveCurator extends TermServerReport {
         for (CodeSystem codeSystem : codeSystems) {
             String shortName = codeSystem.getShortName();
             if (shortName.endsWith("FIX") || shortName.endsWith("UPD")) {
-                report(0, shortName, "SKIPPED", "Temporary fix project.");
+                report(0, shortName, SKIPPED, "Temporary fix project.");
                 continue;
             }
 
             if (shortName.endsWith("AU")) {
-                report(0, shortName, "SKIPPED", "Exception listed");
+                report(0, shortName, SKIPPED, "Exception listed");
                 continue;
             }
 
             String branchPath = codeSystem.getBranchPath();
             Branch branch = tsClient.getBranch(branchPath);
             if (branch == null) {
-                report(0, shortName, "SKIPPED", "Cannot find corresponding branch on term server.");
+                report(0, shortName, SKIPPED, "Cannot find corresponding branch on term server.");
                 continue;
             }
 
             BranchMetadata metadata = branch.getMetadata();
             if (metadata == null) {
-                report(0, shortName, "SKIPPED", "Cannot find corresponding metadata.");
+                report(0, shortName, SKIPPED, "Cannot find corresponding metadata.");
                 continue;
             }
 
@@ -231,14 +233,14 @@ public class ArchiveCurator extends TermServerReport {
             }
 
             if (defaultModuleId == null) {
-                report(0, shortName, "SKIPPED", "Cannot find default module id.");
+                report(0, shortName, SKIPPED, "Cannot find default module id.");
                 continue;
             }
 
             LOGGER.info("Finding versions for CodeSystem {}", shortName);
             List<CodeSystemVersion> codeSystemVersions = tsClient.getCodeSystemVersions(shortName);
             if (codeSystemVersions.isEmpty()) {
-                report(0, shortName, "SKIPPED", "No versions available.");
+                report(0, shortName, SKIPPED, "No versions available.");
                 continue;
             }
 
