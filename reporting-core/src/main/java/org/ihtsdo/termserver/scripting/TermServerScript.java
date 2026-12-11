@@ -497,28 +497,16 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			projectName = jobRun.getProject();
 		}
 		
-		if (headlessEnvironment == null) {
-			String response;
-			if (projectRequired) {
-				print("Specify Project " + (projectName==null?": ":"[" + projectName + "]: "));
-				response = STDIN.nextLine().trim();
-				if (!response.isEmpty()) {
-					projectName = response;
-					if (jobRun != null) {
-						jobRun.setProject(response);
-					}
-				}
-			}
-		
-			if (restartPosition != NOT_SET) {
-				print("Restarting from position [" +restartPosition + "]: ");
-				response = STDIN.nextLine().trim();
-				if (!response.isEmpty()) {
-					restartPosition = Integer.parseInt(response);
-				}
+		if (projectRequired) {
+			projectName = ui.askWithDefault("Specify Project", projectName);
+			if (jobRun != null) {
+				jobRun.setProject(projectName);
 			}
 		}
-		
+
+		if (restartPosition != NOT_SET) {
+			restartPosition = Integer.parseInt(ui.askWithDefault("Restarting from position", Integer.toString(restartPosition)));
+		}
 	}
 
 	public boolean isHeadless() {
@@ -529,25 +517,14 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 		if (headlessEnvironment != null) {
 			envIndex = headlessEnvironment;
 		} else {
-			println("Select an environment ");
-			for (int i=0; i < getEnvironments().length; i++) {
-				println("  " + i + ": " + getEnvironments()[i]);
-			}
-
-			print("Choice [" + getEnvProd() +"]: ");
-			String choice = STDIN.nextLine().trim();
-			if (choice.isEmpty()) {
-				envIndex = getEnvProd();
-			}  else {
-				envIndex = Integer.parseInt(choice);
-			}
+			String chosenUrl = ui.askEnvironment("Select an environment", getEnvironments(), getEnvironments()[getEnvProd()]);
+			envIndex = Arrays.asList(getEnvironments()).indexOf(chosenUrl);
 		}
 		url = getEnvironments()[envIndex];
 		setEnv(getEnvKeys()[envIndex]);
 
 		if (needNewCookie) {
-			print("New cookie required: ");
-			setAuthenticatedCookie(STDIN.nextLine().trim());
+			setAuthenticatedCookie(ui.askOptional("New cookie required"));
 		}
 	}
 

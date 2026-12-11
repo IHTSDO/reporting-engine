@@ -227,15 +227,7 @@ public class ReleaseIssuesReport extends TermServerReport implements ReportClass
 	}
 
 	private String askWhitelistCodeSystem() {
-		String codeSystem = WhitelistHelper.deriveCodeSystem(project.getBranchPath());
-		if (headlessEnvironment == null) {
-			print("Whitelist code system [" + codeSystem + "]: ");
-			String response = STDIN.nextLine().trim();
-			if (!response.isEmpty()) {
-				codeSystem = response;
-			}
-		}
-		return codeSystem;
+		return ui.askWithDefault("Whitelist code system", WhitelistHelper.deriveCodeSystem(project.getBranchPath()));
 	}
 
 	private void loadRepeatedWordExceptions() throws TermServerScriptException {
