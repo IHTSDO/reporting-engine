@@ -128,6 +128,21 @@ public class ArchiveManager {
 	}
 
 	/**
+	 * Checks, without downloading any packages, that the published packages needed to construct the snapshot
+	 * for a branch are available.  Only the (small) delta is exported.
+	 * @return a description of each package that cannot be found - empty if all are available
+	 */
+	public List<String> findMissingPackages(TermServerScript ts, SnapshotConfiguration config) throws TermServerScriptException {
+		fileHelper = new TBCHelper(ts);
+		try {
+			File delta = fileHelper.getExportedDelta(config);
+			return getModuleStorageCoordinator(ts).findMissingPackages(delta);
+		} catch (ModuleStorageCoordinatorException e) {
+			throw new TermServerScriptException("Unable to check packages needed for " + config, e);
+		}
+	}
+
+	/**
 	 * Returns the MSC metadata (including dependencies) for a published package, or empty if the MSC does not know it
 	 */
 	public Optional<ModuleMetadata> findPublishedPackageMetadata(TermServerScript ts, String packageName) {

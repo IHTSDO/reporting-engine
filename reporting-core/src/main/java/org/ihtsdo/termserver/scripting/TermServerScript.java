@@ -909,14 +909,7 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 	}
 
 	protected void loadProjectSnapshot() throws TermServerScriptException {
-		//Watch that this call duplicates what happens in instantiate.  Can we pull these together?
-		if (project.getKey().endsWith(ZIP_EXTENSION)) {
-			getSnapshotConfiguration().setSource(project.getKey());
-		} else {
-			getSnapshotConfiguration().setSource(project.getBranchPath());
-			getSnapshotConfiguration().setKey(project.getKey());
-		}
-
+		configureSnapshotSource();
 		getArchiveManager().loadSnapshot(this, getSnapshotConfiguration());
 
 		if (getSnapshotConfiguration().isRunIntegrityChecks()) {
@@ -925,6 +918,26 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 		}
 		//Reset the report name to null here as it will have been set by the Snapshot Generator
 		setReportName(null);
+	}
+
+	/**
+	 * Checks, before any expensive work, that the published packages needed to construct the project's snapshot
+	 * are available.  Only for projects and branches, not release archives.
+	 * @return a description of each package that cannot be found - empty if all are available
+	 */
+	protected List<String> findMissingSnapshotPackages() throws TermServerScriptException {
+		configureSnapshotSource();
+		return getArchiveManager().findMissingPackages(this, getSnapshotConfiguration());
+	}
+
+	private void configureSnapshotSource() {
+		//Watch that this call duplicates what happens in instantiate.  Can we pull these together?
+		if (project.getKey().endsWith(ZIP_EXTENSION)) {
+			getSnapshotConfiguration().setSource(project.getKey());
+		} else {
+			getSnapshotConfiguration().setSource(project.getBranchPath());
+			getSnapshotConfiguration().setKey(project.getKey());
+		}
 	}
 
 	protected Concept loadConcept(String sctid, String branchPath) throws TermServerScriptException {

@@ -122,7 +122,7 @@ public class SnapshotConfiguration implements TermServerLocation {
 	@Override
 	public String getBranchPath() {
 		//Do we have a branch path?
-		if (!snapshotSourceType.equals(SnapshotSourceType.BRANCH_PATH)) {
+		if (!getSnapshotSourceType().equals(SnapshotSourceType.BRANCH_PATH)) {
 			throw new IllegalStateException("SnapshotConfiguration is not configured for a branch path");
 		}
 		return source;
