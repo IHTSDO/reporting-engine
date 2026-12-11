@@ -27,6 +27,7 @@ import org.ihtsdo.termserver.scripting.domain.RelationshipTemplate.Mode;
 import org.ihtsdo.termserver.scripting.snapshot.ArchiveManager;
 import org.ihtsdo.termserver.scripting.snapshot.SnapshotConfiguration;
 import org.ihtsdo.termserver.scripting.util.SnomedUtils;
+import org.ihtsdo.termserver.scripting.util.UserInteractionHelper;
 import org.ihtsdo.termserver.scripting.util.WhitelistHelper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -204,6 +205,7 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 	 * Misc
 	 * ====================================================== */
 	public Scanner STDIN = new Scanner(System.in);
+	protected final UserInteractionHelper ui = new UserInteractionHelper(this);
 	protected String projectName;
 	//Set false (via ExecutionOptions) for scripts that don't work on a project, so the user isn't asked for one
 	protected boolean projectRequired = true;
@@ -488,8 +490,7 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 		if (jobRun != null && !jobRun.getAuthToken().isEmpty()) {
 			authenticatedCookie = jobRun.getAuthToken();
 		} else if (authenticatedCookie == null || authenticatedCookie.trim().isEmpty()) {
-			print("Please enter your authenticated cookie for connection to " + url + " : ");
-			authenticatedCookie = readUserResponse();
+			authenticatedCookie = ui.askOptional("Please enter your authenticated cookie for connection to " + url + " ");
 		}
 		
 		if (jobRun != null && !StringUtils.isEmpty(jobRun.getProject())) {
@@ -522,18 +523,6 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 
 	public boolean isHeadless() {
 		return headlessEnvironment != null;
-	}
-
-	/**
-	 * Reads the user's response to a prompt.  When running headless there's nobody to answer, so an empty
-	 * response is returned, which accepts the default offered.
-	 */
-	public String readUserResponse() {
-		if (isHeadless()) {
-			println("(headless - default accepted)");
-			return "";
-		}
-		return STDIN.nextLine().trim();
 	}
 
 	public void determineEnvironment(boolean needNewCookie) {
