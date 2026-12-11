@@ -328,9 +328,8 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			x += parseArg(args, x, unknownParameterExpected);
 		}
 
-		if (headlessEnvironment == null) {
-			checkSettingsWithUser(null);
-		}
+		//When running headless, prompts accept their defaults, but the settings still need determining
+		checkSettingsWithUser(null);
 		
 		init();
 	}
@@ -360,6 +359,8 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			taskKey = args[x+1];
 		} else if (thisArg.equals("-s") || thisArg.equals("--server")) {
 			secondaryServerUrl = args[x+1];
+		} else if (thisArg.equals("-headless")) {
+			headlessEnvironment = Integer.parseInt(args[x+1]);
 		} else {
 			return parseUnknownArg(thisArg, unknownParameterExpected);
 		}
@@ -454,7 +455,7 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			if (projectName.equals(MAIN)) {
 				project.setKey(projectName);
 			} else {
-				project.setKey(projectName.substring(projectName.lastIndexOf("/")));
+				project.setKey(projectName.substring(projectName.lastIndexOf("/") + 1));
 			}
 		} else if (StringUtils.isNumeric(projectName) || projectName.endsWith(ZIP_EXTENSION)) {
 			LOGGER.info("Script configured to use release: {}", projectName);
@@ -488,7 +489,7 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			authenticatedCookie = jobRun.getAuthToken();
 		} else if (authenticatedCookie == null || authenticatedCookie.trim().isEmpty()) {
 			print("Please enter your authenticated cookie for connection to " + url + " : ");
-			authenticatedCookie = STDIN.nextLine().trim();
+			authenticatedCookie = readUserResponse();
 		}
 		
 		if (jobRun != null && !StringUtils.isEmpty(jobRun.getProject())) {
@@ -517,6 +518,22 @@ public abstract class TermServerScript extends Script implements ScriptConstants
 			}
 		}
 		
+	}
+
+	public boolean isHeadless() {
+		return headlessEnvironment != null;
+	}
+
+	/**
+	 * Reads the user's response to a prompt.  When running headless there's nobody to answer, so an empty
+	 * response is returned, which accepts the default offered.
+	 */
+	public String readUserResponse() {
+		if (isHeadless()) {
+			println("(headless - default accepted)");
+			return "";
+		}
+		return STDIN.nextLine().trim();
 	}
 
 	public void determineEnvironment(boolean needNewCookie) {
